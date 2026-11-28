@@ -8,6 +8,9 @@ import TVStaticOverlay from "../TVStaticOverlay";
 import MatrixEffect from "../MatrixEffect";
 import CockpitHud from "./CockpitHud";
 import CockpitNavConsole, { type NavConsoleProps } from "./CockpitNavConsole";
+import MonitorSurface, { type Point } from "./MonitorSurface";
+import CockpitScanner from "./CockpitScanner";
+import type { HoloBody } from "./CockpitHoloMap";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
 
@@ -47,10 +50,25 @@ interface Rect {
 // The monitor on the left wall with the Falcon schematic: the programs run
 // on its screen.
 const MONITOR: Rect = { x: 228, y: 266, w: 201, h: 141 };
-const MONITOR_SCREEN: Rect = { x: 241, y: 277, w: 180, h: 125 };
+// The glass, as measured corner by corner below (its bounding box).
+const MONITOR_SCREEN: Rect = { x: 238, y: 275, w: 189, h: 131 };
 // The big monitor on the right wall: the navicomputer runs on its screen.
 const NAV_MONITOR: Rect = { x: 1640, y: 240, w: 400, h: 215 };
-const NAV_MONITOR_SCREEN: Rect = { x: 1658, y: 258, w: 362, h: 182 };
+const NAV_MONITOR_SCREEN: Rect = { x: 1653, y: 258, w: 369, h: 188 };
+
+// The monitors' glass, corner by corner (top-left, top-right, bottom-right,
+// bottom-left, panorama pixels), and the size their live content is laid out
+// at before it's mapped onto the glass. Seen from across the cockpit, each
+// shows its live content at the screen's true perspective. The program and
+// navicomputer screens are laid out at the size their zoomed-in version will
+// have in this window (see below), so the hand-over at the end of a zoom is
+// the same layout, only sharper.
+const SURFACE_CORNERS: Record<"program" | "scanner" | "nav", [Point, Point, Point, Point]> = {
+  program: [[239, 275], [427, 275], [427, 406], [238, 406]],
+  scanner: [[475, 277], [585, 277], [586, 394], [474, 394]],
+  nav: [[1655, 260], [2020, 258], [2022, 445], [1653, 446]],
+};
+const SCANNER_LAYOUT = { width: 340, height: 362 };
 
 // The windshield view is framed by what it shows: exactly the arch, so the
 // instrument walls stay out of sight and turning to them is a surprise, down
@@ -90,8 +108,6 @@ const LIGHTS = [
   { x: 0.772, y: 0.667, color: "#5aa0ff", delay: 2.1 },
   { x: 0.7, y: 0.31, color: "#ffaa33", delay: 1.3 },
 ];
-// The radar screen beside the Falcon monitor gets a sweep.
-const RADAR = { x: 0.245, y: 0.465, r: 0.045 };
 
 const PROGRAM_TITLES: Record<Program, string> = {
   portfolio: "PORTFOLIO FEED",
@@ -164,9 +180,22 @@ interface Props {
   navigation?: React.ReactNode;
   /** The navicomputer on the right wall: destinations, the holographic chart, targeting. */
   navConsole?: NavConsoleProps;
+  /** What's around the ship, for the proximity scanner. */
+  getHoloBodies?: () => HoloBody[];
+  /** The ship's heading in the x/z plane, so the scanner shows its nose up. */
+  getShipHeading?: () => number;
 }
 
-const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, navigation, navConsole }) => {
+const CockpitView: React.FC<Props> = ({
+  content,
+  stage,
+  gone = false,
+  onLeave,
+  navigation,
+  navConsole,
+  getHoloBodies,
+  getShipHeading,
+}) => {
   const [view, setView] = useState<View>("front");
   const [moving, setMoving] = useState(false);
   // How long the current camera move takes, so the transform eases over it.
@@ -177,6 +206,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   const [pressed, setPressed] = useState<"left" | "right" | null>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [program, setProgram] = useState<Program | null>(null);
+  // The program last run, which the monitor keeps showing from across the cockpit.
+  const [lastProgram, setLastProgram] = useState<Program | null>(null);
   const [glitch, setGlitch] = useState<Glitch | null>(null);
   // The gallery's maximize button: the screen fills the window.
   const [maximized, setMaximized] = useState(false);
@@ -222,6 +253,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
    * twice, sometimes none. A new switch cancels one still playing.
    */
   const run = useCallback((next: Program) => {
+    setLastProgram(next);
     glitchTimers.current.forEach((t) => window.clearTimeout(t));
     glitchTimers.current = [];
     const at = (ms: number, fn: () => void) => glitchTimers.current.push(window.setTimeout(fn, ms));
@@ -370,6 +402,50 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   });
 
   const at = placement(view, size.w, size.h);
+  // A wall's live screens run while it's in view or being zoomed into or out
+  // of; once a zoom lands, the full-size screen takes over.
+  const showLeftScreens = view === "left" || (view === "monitor" && (moving || !screenOn));
+  // Each wall screen's layout size: its zoomed-in size in this window.
+  const zoomedSize = (screen: Rect, monitorView: "monitor" | "navmonitor") => {
+    const zoomed = placement(monitorView, size.w, size.h);
+    return { width: Math.round(screen.w * zoomed.k), height: Math.round(screen.h * zoomed.k) };
+  };
+  const programLayout = zoomedSize(MONITOR_SCREEN, "monitor");
+  const navLayout = zoomedSize(NAV_MONITOR_SCREEN, "navmonitor");
+  const showNavScreen = view === "right" || (view === "navmonitor" && moving);
+  const shownProgram: Program | null = content ? (program ?? lastProgram ?? programs[0] ?? null) : null;
+  /** A program as seen from across the cockpit: the real thing, for looking at only. */
+  const programBody = (which: Program | null) => {
+    if (!content) {
+      return <p className="cockpit-screen__empty">No transmissions. Fly to a job&apos;s moon to read its records here.</p>;
+    }
+    if (which === "portfolio" && content.moonPortfolio) {
+      return <MoonOrbitHtmlPortfolio portfolio={content.moonPortfolio} isExpanded={false} onToggleExpand={() => undefined} />;
+    }
+    if (which === "narrative") {
+      return (
+        <MoonOrbitHtmlNarrative
+          title={title}
+          subtitle={content.subtitle}
+          sections={content.sections ?? []}
+          lockedHighlightTerms={[]}
+          previewHighlightTerms={[]}
+        />
+      );
+    }
+    if (which === "tech") {
+      return (
+        <MoonOrbitHtmlTechChips
+          techEntries={techEntries}
+          hoveredIndex={null}
+          lockedIndex={null}
+          onHover={() => undefined}
+          onSelect={() => undefined}
+        />
+      );
+    }
+    return null;
+  };
   const lockedTerms = lockedTech !== null && techEntries[lockedTech] ? techEntries[lockedTech].highlightMatches : [];
   const previewTerms = hoveredTech !== null && techEntries[hoveredTech] ? techEntries[hoveredTech].highlightMatches : [];
 
@@ -402,15 +478,34 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
               style={{ left: `${light.x * 100}%`, top: `${light.y * 100}%`, color: light.color, animationDelay: `${light.delay}s` }}
             />
           ))}
-          <i
-            className="cockpit-radar"
-            style={{
-              left: `${(RADAR.x - RADAR.r / 3) * 100}%`,
-              top: `${(RADAR.y - RADAR.r) * 100}%`,
-              width: `${((RADAR.r * 2) / 3) * 100}%`,
-              height: `${RADAR.r * 2 * 100}%`,
-            }}
-          />
+          {/* Live screens on the painted monitors, seen from across the cockpit. */}
+          {showLeftScreens && (
+            <>
+              <MonitorSurface corners={SURFACE_CORNERS.program} {...programLayout}>
+                <div className="cockpit-screen cockpit-screen--running cockpit-surface__screen">
+                  <div className="cockpit-screen__tabs">
+                    {programs.map((key) => (
+                      <span key={key} className={`cockpit-surface__tab${shownProgram === key ? " is-active" : ""}`}>
+                        {PROGRAM_TITLES[key]}
+                      </span>
+                    ))}
+                    <span className="cockpit-screen__company">{title}</span>
+                  </div>
+                  <div className="cockpit-screen__body">{programBody(shownProgram)}</div>
+                </div>
+              </MonitorSurface>
+              {getHoloBodies && (
+                <MonitorSurface corners={SURFACE_CORNERS.scanner} {...SCANNER_LAYOUT}>
+                  <CockpitScanner getBodies={getHoloBodies} getHeading={getShipHeading} />
+                </MonitorSurface>
+              )}
+            </>
+          )}
+          {showNavScreen && navConsole && (
+            <MonitorSurface corners={SURFACE_CORNERS.nav} {...navLayout}>
+              <CockpitNavConsole {...navConsole} style={{ left: 0, top: 0, width: "100%", height: "100%" }} />
+            </MonitorSurface>
+          )}
         </div>
 
         {/* Hotspots, placed in window pixels so their labels keep their size. */}

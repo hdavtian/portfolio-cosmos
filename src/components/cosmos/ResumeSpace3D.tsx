@@ -7191,6 +7191,15 @@ export default function ResumeSpace3D({
     return bodies;
   };
 
+  // The ship's heading in the x/z plane, for the proximity scanner (nose up).
+  const shipNoseScratch = new THREE.Vector3();
+  const getShipHeading = () => {
+    const ship = spaceshipRef.current;
+    if (!ship) return 0;
+    shipNoseScratch.set(0, 0, 1).applyQuaternion(ship.getWorldQuaternion(new THREE.Quaternion()));
+    return Math.atan2(shipNoseScratch.x, -shipNoseScratch.z);
+  };
+
   // Arriving at another moon from the cockpit: its details on the screen.
   useEffect(() => {
     if (cockpitStage && cockpitStage !== "gone" && overlayContent) setCockpitContent(overlayContent);
@@ -26081,6 +26090,8 @@ export default function ResumeSpace3D({
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
           onLeave={() => leaveCockpitRef.current?.("user")}
+          getHoloBodies={getHoloBodies}
+          getShipHeading={getShipHeading}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,

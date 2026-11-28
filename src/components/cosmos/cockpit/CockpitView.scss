@@ -933,3 +933,56 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     repeating-linear-gradient(0deg, rgba(90, 210, 255, 0.04) 0 1px, transparent 1px 3px),
     rgba(0, 6, 12, 0.9);
 }
+
+// ---- live screens on the painted monitors ----
+// Laid out at full size, mapped onto the glass by its corners
+// (MonitorSurface). Glare and a soft edge falloff make the content read as
+// light behind glass rather than a sticker on the painting.
+.cockpit-surface {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  border-radius: 18px;
+  pointer-events: none;
+  background: #02080e;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    background:
+      linear-gradient(125deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 38%),
+      radial-gradient(ellipse at 50% 50%, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+  }
+}
+
+.cockpit-surface__screen {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.cockpit-surface__tab {
+  padding: 5px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  border-radius: 3px;
+  color: #9fe3ff;
+  font: 700 15px $hud;
+  letter-spacing: 0.14em;
+
+  &.is-active {
+    background: rgba(90, 210, 255, 0.85);
+    color: #021018;
+  }
+}
+
+.cockpit-scanner {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
