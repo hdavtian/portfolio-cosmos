@@ -7,6 +7,7 @@ import MoonOrbitHtmlPortfolio from "../MoonOrbitHtmlPortfolio";
 import TVStaticOverlay from "../TVStaticOverlay";
 import MatrixEffect from "../MatrixEffect";
 import CockpitHud from "./CockpitHud";
+import CockpitNavConsole, { type NavConsoleProps } from "./CockpitNavConsole";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
 
@@ -23,7 +24,9 @@ import "./CockpitView.scss";
  */
 
 export type CockpitStage = "approach" | "inside" | "leaving";
-type View = "front" | "left" | "right" | "monitor";
+// The two monitors: the Falcon schematic on the left wall (the ship's
+// computer) and the big one on the right wall (the navicomputer).
+type View = "front" | "left" | "right" | "monitor" | "navmonitor";
 type Program = "portfolio" | "narrative" | "tech";
 // The screen's glitches between programs: the details view's own effects.
 type Glitch = "static" | "bars" | "rgb" | "matrix";
@@ -45,6 +48,9 @@ interface Rect {
 // on its screen.
 const MONITOR: Rect = { x: 228, y: 266, w: 201, h: 141 };
 const MONITOR_SCREEN: Rect = { x: 241, y: 277, w: 180, h: 125 };
+// The big monitor on the right wall: the navicomputer runs on its screen.
+const NAV_MONITOR: Rect = { x: 1640, y: 240, w: 400, h: 215 };
+const NAV_MONITOR_SCREEN: Rect = { x: 1658, y: 258, w: 362, h: 182 };
 
 // The windshield view is framed by what it shows: exactly the arch, so the
 // instrument walls stay out of sight and turning to them is a surprise, down
@@ -66,6 +72,7 @@ const DRIFT_ROOM = 24;
 const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: string }> = [
   { id: "console", view: "front", rect: { x: 869, y: 429, w: 429, h: 81 }, label: "Ship's computer", hint: "Projects, roles and tech" },
   { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 386, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "navmonitor", view: "right", rect: NAV_MONITOR, label: "Navicomputer", hint: "Chart and plot a course" },
 ];
 
 // The travel display projected on the windshield: across the lower middle
@@ -109,10 +116,11 @@ const ZOOM_MS = 1100;
 
 /** The panorama's scale and offset for a view, in a window this size. */
 function placement(view: View, vw: number, vh: number) {
-  if (view === "monitor") {
-    const k = MONITOR_FILL * Math.min(vw / MONITOR.w, vh / MONITOR.h);
-    const cx = MONITOR.x + MONITOR.w / 2;
-    const cy = MONITOR.y + MONITOR.h / 2;
+  if (view === "monitor" || view === "navmonitor") {
+    const monitor = view === "monitor" ? MONITOR : NAV_MONITOR;
+    const k = MONITOR_FILL * Math.min(vw / monitor.w, vh / monitor.h);
+    const cx = monitor.x + monitor.w / 2;
+    const cy = monitor.y + monitor.h / 2;
     return { k, tx: vw / 2 - cx * k, ty: vh / 2 - cy * k };
   }
   if (view === "front") {
@@ -154,9 +162,11 @@ interface Props {
   onLeave: () => void;
   /** The universe's navigation, shown at the windshield so you can fly from here. */
   navigation?: React.ReactNode;
+  /** The navicomputer on the right wall: destinations, the holographic chart, targeting. */
+  navConsole?: NavConsoleProps;
 }
 
-const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, navigation }) => {
+const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, navigation, navConsole }) => {
   const [view, setView] = useState<View>("front");
   const [moving, setMoving] = useState(false);
   // How long the current camera move takes, so the transform eases over it.
@@ -269,6 +279,19 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
     else if (view !== "monitor") go("left", PAN_MS, zoomIn);
   }, [content, go, moving, programs, run, view]);
 
+  /** Zoom into the right wall's big monitor, where the navicomputer runs. */
+  const openNavComputer = useCallback(() => {
+    if (moving || !navConsole) return;
+    if (view === "right") go("navmonitor", ZOOM_MS);
+    else if (view !== "navmonitor") go("right", PAN_MS, () => go("navmonitor", ZOOM_MS));
+  }, [go, moving, navConsole, view]);
+
+  /** Out of the navicomputer, back to the right wall. */
+  const leaveNavComputer = useCallback(() => {
+    if (moving || view !== "navmonitor") return;
+    go("right", ZOOM_MS);
+  }, [go, moving, view]);
+
   /** Out of the monitor, back to the left wall. */
   const leaveComputer = useCallback(() => {
     if (moving || view !== "monitor") return;
@@ -291,11 +314,14 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
         ? { right: { to: "front", label: "Windshield", quiet: true } }
         : view === "right"
           ? { left: { to: "front", label: "Windshield", quiet: true } }
-          : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
+          : view === "navmonitor"
+            ? { left: { to: "right", label: "Systems" }, right: { to: "right", label: "Systems" } }
+            : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
     if (!target || moving) return;
     if (view === "monitor") leaveComputer();
+    else if (view === "navmonitor") leaveNavComputer();
     else go(target.to, PAN_MS);
   };
   /** From the keyboard: light the side's zone for a moment, then go. */
@@ -330,6 +356,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
       }
       if (event.key === "Escape") {
         if (view === "monitor") leaveComputer();
+        else if (view === "navmonitor") leaveNavComputer();
         else if (view !== "front") go("front", PAN_MS);
         else onLeave();
       } else if (event.key === "ArrowLeft") {
@@ -389,7 +416,13 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
         {/* Hotspots, placed in window pixels so their labels keep their size. */}
         {!moving &&
           SPOTS.filter((spot) => spot.view === view).map((spot) => (
-            <button key={spot.id} type="button" className="cockpit-spot" style={onScreen(spot.rect, at)} onClick={openComputer}>
+            <button
+              key={spot.id}
+              type="button"
+              className="cockpit-spot"
+              style={onScreen(spot.rect, at)}
+              onClick={spot.id === "navmonitor" ? openNavComputer : openComputer}
+            >
               <span className="cockpit-spot__label">
                 <b>{spot.label}</b>
                 <i>{spot.hint}</i>
@@ -400,6 +433,11 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
         {/* Travel messages and readouts on the glass, at the windshield. */}
         {/* Mounted for the whole visit so it misses nothing; seen only at the windshield. */}
         <CockpitHud style={onScreen(HUD_ON_GLASS, at)} hidden={view !== "front" || moving || stage !== "inside"} />
+
+        {/* The navicomputer, live over the right wall's zoomed monitor. */}
+        {view === "navmonitor" && !moving && navConsole && (
+          <CockpitNavConsole {...navConsole} style={onScreen(NAV_MONITOR_SCREEN, at)} />
+        )}
 
         {/* The monitor's screen, live HTML over the zoomed painting so it stays sharp. */}
         {view === "monitor" && screenOn && (

@@ -172,6 +172,8 @@ import MoonOrbitHtmlLayout from "./MoonOrbitHtmlLayout";
 import { buildMoonPortfolioPayload } from "./moonPortfolioSelector";
 import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } from "./moonSurface";
 import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
+import CockpitHoloMap, { type HoloBody } from "./cockpit/CockpitHoloMap";
+import CockpitTargeting from "./cockpit/CockpitTargeting";
 import "./cockpit/CockpitButton.scss";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
@@ -7138,6 +7140,57 @@ export default function ResumeSpace3D({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // HD-16: what the navicomputer's holographic chart shows, read live from the
+  // scene each frame: the sun, the orbiting planets and moons, the other
+  // destinations' anchors, and the ship.
+  const holoPosition = new THREE.Vector3();
+  const getHoloBodies = (): HoloBody[] => {
+    const bodies: HoloBody[] = [{ id: "sun", label: "Sun", kind: "sun", x: 0, y: 0, z: 0, targetId: "home", targetType: "section" }];
+    const moonLabels = new Map(navigationTargets.filter((t) => t.type === "moon").map((t) => [t.id.toLowerCase(), t.label]));
+    for (const item of itemsRef.current) {
+      const data = item?.mesh?.userData as Record<string, unknown> | undefined;
+      if (!item?.mesh || !data) continue;
+      const moonId = typeof data.moonId === "string" ? data.moonId.toLowerCase() : null;
+      const planetName = typeof data.planetName === "string" ? data.planetName.toLowerCase() : null;
+      item.mesh.getWorldPosition(holoPosition);
+      if (moonId?.startsWith("moon-")) {
+        const slug = moonId.slice(5);
+        bodies.push({
+          id: moonId,
+          label: moonLabels.get(slug) ?? slug,
+          kind: "moon",
+          ...holoPosition,
+          parentId: "experience",
+          targetId: slug,
+          targetType: "moon",
+        });
+      } else if (planetName) {
+        const navigable = ["experience", "skills", "projects", "portfolio", "about"].includes(planetName);
+        bodies.push({
+          id: planetName,
+          label: planetName,
+          kind: "planet",
+          ...holoPosition,
+          ...(navigable ? { targetId: planetName, targetType: "section" as const } : {}),
+        });
+      }
+    }
+    const anchors: Array<[THREE.Vector3 | null, string, string]> = [
+      [skillsLatticeWorldAnchorRef.current, "Skills lattice", "skills"],
+      [aboutMemorySquareWorldAnchorRef.current, "About", "about"],
+      [orbitalPortfolioWorldAnchorRef.current, "Portfolio", "portfolio"],
+      [careerGalleryWorldAnchorRef.current, "Career gallery", "career-gallery"],
+    ];
+    for (const [anchor, label, targetId] of anchors) {
+      if (anchor) bodies.push({ id: `${targetId}-anchor`, label, kind: "anchor", x: anchor.x, y: anchor.y, z: anchor.z, targetId, targetType: "section" });
+    }
+    if (spaceshipRef.current) {
+      spaceshipRef.current.getWorldPosition(holoPosition);
+      bodies.push({ id: "ship", label: "Falcon", kind: "ship", ...holoPosition });
+    }
+    return bodies;
+  };
+
   // Arriving at another moon from the cockpit: its details on the screen.
   useEffect(() => {
     if (cockpitStage && cockpitStage !== "gone" && overlayContent) setCockpitContent(overlayContent);
@@ -26028,6 +26081,21 @@ export default function ResumeSpace3D({
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
           onLeave={() => leaveCockpitRef.current?.("user")}
+          // HD-16: the navicomputer on the right wall.
+          navConsole={{
+            targets: navigationTargets,
+            currentTarget: navCurrentTargetResolved,
+            isNavigating: navigationDistance !== null,
+            onNavigate: handleCockpitNavigate,
+            holoMap: (
+              <CockpitHoloMap
+                getBodies={getHoloBodies}
+                currentTarget={navCurrentTargetResolved}
+                onNavigate={handleCockpitNavigate}
+              />
+            ),
+            targeting: <CockpitTargeting phase={tvPhase} />,
+          }}
           // HD-16 experiment: fly the universe from the pilot's seat.
           navigation={
             <CockpitNavPanel

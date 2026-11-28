@@ -752,3 +752,184 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     animation: none;
   }
 }
+
+// ---- the navicomputer on the right wall ----
+.cockpit-nav {
+  display: flex;
+  flex-direction: column;
+  color: #bfefff;
+}
+
+.cockpit-nav__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(3, 12, 20, 0.92);
+  border-bottom: 1px solid rgba(90, 210, 255, 0.35);
+  font-size: clamp(11px, 0.9vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.24em;
+}
+
+.cockpit-nav__state {
+  color: rgba(159, 227, 255, 0.6);
+  font-size: 0.85em;
+
+  &.is-active {
+    color: #78ffbe;
+    animation: cockpit-blink 1.6s ease-in-out infinite;
+  }
+}
+
+.cockpit-nav__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(150px, 22%) 1fr minmax(170px, 26%);
+  gap: 1px;
+  background: rgba(90, 210, 255, 0.15);
+}
+
+.cockpit-nav__list,
+.cockpit-nav__map,
+.cockpit-nav__side {
+  min-height: 0;
+  background: rgba(3, 12, 20, 0.96);
+}
+
+.cockpit-nav__list {
+  overflow: auto;
+  padding: 8px 6px;
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.cockpit-nav__target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: #bfefff;
+  font: 700 clamp(11px, 0.85vw, 14px) var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.08em;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: rgba(90, 210, 255, 0.14);
+  }
+
+  &.is-moon {
+    padding-left: 22px;
+    font-weight: 600;
+    color: rgba(191, 239, 255, 0.78);
+  }
+
+  &.is-current {
+    color: #78ffbe;
+    background: rgba(120, 255, 190, 0.1);
+  }
+}
+
+.cockpit-nav__glyph {
+  width: 1em;
+  opacity: 0.7;
+}
+
+.cockpit-nav__map {
+  position: relative;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 60%, rgba(60, 190, 255, 0.12), transparent 70%),
+    rgba(3, 12, 20, 0.96);
+}
+
+.cockpit-holomap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.cockpit-nav__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+}
+
+.cockpit-nav__placeholder {
+  margin: auto;
+  color: rgba(159, 227, 255, 0.45);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+// The travel readout, laid out inside the navicomputer rather than on glass.
+.cockpit-hud--console {
+  position: relative;
+  min-height: 72px;
+  padding: 8px 6px;
+  border: 1px solid rgba(90, 210, 255, 0.25);
+  border-radius: 3px;
+  mix-blend-mode: normal;
+  opacity: 0.5;
+
+  &.is-active {
+    opacity: 1;
+  }
+  &::after {
+    display: none;
+  }
+  .cockpit-hud__message {
+    font-size: clamp(11px, 0.85vw, 15px);
+  }
+  .cockpit-hud__readouts {
+    font-size: clamp(11px, 0.8vw, 14px);
+  }
+}
+
+.cockpit-targeting {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cockpit-targeting__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(159, 227, 255, 0.7);
+
+  .cockpit-targeting.is-live & {
+    color: #78ffbe;
+  }
+}
+
+.cockpit-targeting__feed,
+.cockpit-targeting__idle {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(0deg, rgba(90, 210, 255, 0.04) 0 1px, transparent 1px 3px),
+    rgba(0, 6, 12, 0.9);
+}

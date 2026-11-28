@@ -23,6 +23,8 @@ interface Props {
   style: React.CSSProperties;
   /** Away from the windshield (the walls, the monitor, a pan): out of sight, still listening. */
   hidden?: boolean;
+  /** "glass" on the windshield; "console" laid out in the navicomputer's screen. */
+  variant?: "glass" | "console";
 }
 
 /**
@@ -41,7 +43,7 @@ const catchUp = () => {
   return { destination, message: remainingMs > 0 ? latest : null, remainingMs };
 };
 
-const CockpitHud: React.FC<Props> = ({ style, hidden = false }) => {
+const CockpitHud: React.FC<Props> = ({ style, hidden = false, variant = "glass" }) => {
   const [initial] = useState(catchUp);
   const [message, setMessage] = useState<OnScreenMessage | null>(initial.message);
   const [messageShown, setMessageShown] = useState(initial.message !== null);
@@ -105,7 +107,11 @@ const CockpitHud: React.FC<Props> = ({ style, hidden = false }) => {
   const active = messageShown || hasReadouts;
 
   return (
-    <div className={`cockpit-hud${active && !hidden ? " is-active" : ""}`} style={style} aria-live="polite">
+    <div
+      className={`cockpit-hud cockpit-hud--${variant}${active && !hidden ? " is-active" : ""}`}
+      style={style}
+      aria-live={variant === "glass" ? "polite" : undefined}
+    >
       {destination && <div className="cockpit-hud__destination">{destination}</div>}
       {message && (
         // Keyed by message, so each new one replays the flicker.

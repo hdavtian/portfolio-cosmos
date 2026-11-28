@@ -219,6 +219,8 @@ export const TargetPreviewTVPanel: React.FC<Props> = ({
           <div ref={shakeRef}>
             <canvas
               ref={canvasRef}
+              // HD-16: the cockpit's navicomputer mirrors this feed.
+              data-cockpit-mirror="targeting"
               style={{
                 width: TV_DISPLAY_W,
                 height: TV_DISPLAY_H,
