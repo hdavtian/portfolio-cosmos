@@ -305,11 +305,18 @@ const CockpitView: React.FC<Props> = ({
       go("monitor", ZOOM_MS, () => {
         setScreenOn(true);
         if (content) setSeenTitle(content.title);
-        if (programs[0]) run(programs[0]);
+        // The wall screen was already showing a program: carry on with it,
+        // straight away (no glitch, which would leave the screen empty and
+        // the painting showing through for a moment).
+        const carry = lastProgram ?? programs[0];
+        if (carry) {
+          setLastProgram(carry);
+          setProgram(carry);
+        }
       });
     if (view === "left") zoomIn();
     else if (view !== "monitor") go("left", PAN_MS, zoomIn);
-  }, [content, go, moving, programs, run, view]);
+  }, [content, go, lastProgram, moving, programs, view]);
 
   /** Zoom into the right wall's big monitor, where the navicomputer runs. */
   const openNavComputer = useCallback(() => {

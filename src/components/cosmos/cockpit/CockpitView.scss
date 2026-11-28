@@ -201,6 +201,15 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
+// The monitors are already on when you arrive (their wall screens run live),
+// so neither the wall screens nor the zoomed-in ones power on: an opening
+// animation there let the painting show through at the hand-over.
+.cockpit-surface .cockpit-screen,
+.cockpit--at-monitor .cockpit-screen,
+.cockpit--at-navmonitor .cockpit-screen {
+  animation: none;
+}
+
 // A CRT switching on: a bright line opening to the full screen.
 @keyframes cockpit-power-on {
   0% {
