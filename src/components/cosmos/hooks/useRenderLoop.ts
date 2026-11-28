@@ -2725,6 +2725,12 @@ export const useRenderLoop = () => {
               !shipCinematicRef.current?.active &&
               !manualFlightModeRef.current));
 
+        // HD-16: from the cockpit, the camera is set last, wherever the ship is.
+        const cockpitFrame = (params as Record<string, unknown>).cockpitFrameRef as
+          | React.MutableRefObject<((camera: THREE.PerspectiveCamera) => void) | null>
+          | undefined;
+        cockpitFrame?.current?.(camera as THREE.PerspectiveCamera);
+
         if (loadPhaseActive) {
           renderer.render(scene, camera);
         } else {

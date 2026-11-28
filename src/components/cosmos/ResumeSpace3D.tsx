@@ -2241,6 +2241,13 @@ export default function ResumeSpace3D({
   const orbitCompanySlugRef = useRef<string | null>(null);
   const labelLayerRef = useRef<HTMLElement | null>(null);
   const enterCockpitRef = useRef<(() => boolean) | null>(null);
+  // Sets the camera last thing before each frame draws while the cockpit is
+  // open, in orbit or traveling.
+  const cockpitFrameRef = useRef<((camera: THREE.PerspectiveCamera) => void) | null>(null);
+  // The details on the cockpit's screen: kept while traveling (leaving a moon
+  // clears the overlay), replaced on arriving at another.
+  const [cockpitContent, setCockpitContent] = useState<OverlayContent | null>(null);
+  const cockpitNavPanelRef = useRef<HTMLDivElement | null>(null);
   const [droneSoundEnabled, setDroneSoundEnabled] = useState(false);
   const [droneSoundVolume, setDroneSoundVolume] = useState(0.35);
   const [falconSoundEnabled, setFalconSoundEnabled] = useState(false);
@@ -6808,53 +6815,91 @@ export default function ResumeSpace3D({
     if (!MOON_SURFACE_TRIAL.has(orbitCompanySlugRef.current ?? "")) return false;
     const camera = sceneRef.current.camera;
     const ship = spaceshipRef.current;
-    const moon = orbitMoonMeshRef.current;
-    if (!camera || !ship || !moon || cockpitStage) return false;
+    if (!camera || !ship || !orbitMoonMeshRef.current || cockpitStage) return false;
     hologramDroneRef.current?.setContentSuppressed(true);
     setMoonIntroComplete(true);
+    setCockpitContent(overlayContent);
     setCockpitStage("approach");
 
     const startedAt = performance.now();
     const fromPosition = camera.position.clone();
     const shipPosition = new THREE.Vector3();
+    const lastShipPosition = new THREE.Vector3();
     const moonPosition = new THREE.Vector3();
     const up = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
     const forward = new THREE.Vector3();
+    const heading = camera.getWorldDirection(new THREE.Vector3());
+    const motion = new THREE.Vector3();
     const target = new THREE.Vector3();
-    const moonRadius = (moon.geometry.boundingSphere?.radius ?? 30) * moon.scale.x;
     // The horizon sits this far above the middle of the view, which puts it
     // across the lower part of the windshield, with space above it.
     const HORIZON_ABOVE_CENTER = THREE.MathUtils.degToRad(13);
+    // The orbit camera's latest instruction, while we're in orbit.
+    let orbitInstruction: OrbitCameraInstruction | null = null;
+    let orbitInstructionAt = 0;
     let inside = false;
-    cockpitCameraRef.current = (instruction, cam, controls) => {
+    ship.getWorldPosition(lastShipPosition);
+
+    // In orbit, take the orbit camera's place (its instruction gives the
+    // line of flight); the pose itself is set at the end of the frame.
+    cockpitCameraRef.current = (instruction) => {
+      orbitInstruction = instruction;
+      orbitInstructionAt = performance.now();
+      return true;
+    };
+    // Last thing before each frame draws, wherever the ship is.
+    cockpitFrameRef.current = (cam) => {
       ship.getWorldPosition(shipPosition);
-      moon.getWorldPosition(moonPosition);
       if (!inside) {
         // Push in toward the ship while the curtain falls.
         const t = Math.min(1, (performance.now() - startedAt) / 1500);
         const k = t * t * (3 - 2 * t);
         cam.position.copy(fromPosition).lerp(shipPosition, k * 0.85);
-        cam.lookAt(shipPosition);
+        target.copy(shipPosition);
       } else {
-        // The pilot's seat: forward along the orbit, looking down at the horizon.
-        up.copy(shipPosition).sub(moonPosition).normalize();
-        forward.copy(instruction.cameraTarget).sub(instruction.cameraPosition);
-        forward.addScaledVector(up, -forward.dot(up));
-        if (forward.lengthSq() < 1e-6) forward.set(1, 0, 0).addScaledVector(up, -up.x);
-        forward.normalize();
-        cam.position.copy(shipPosition).addScaledVector(up, moonRadius * 0.02);
-        // Seen from this height, the horizon is this far below level.
-        const dip = Math.acos(Math.min(1, moonRadius / cam.position.distanceTo(moonPosition)));
-        const pitch = dip + HORIZON_ABOVE_CENTER;
-        target.copy(cam.position)
-          .addScaledVector(forward, Math.cos(pitch) * moonRadius)
-          .addScaledVector(up, -Math.sin(pitch) * moonRadius);
-        cam.up.copy(up);
-        cam.lookAt(target);
+        // Keep the ship and what rides with it out of the windshield,
+        // whatever travel or arrival does to them.
+        setCockpitScenery(true);
+        const moon = orbitMoonMeshRef.current;
+        const instruction = orbitInstruction as OrbitCameraInstruction | null;
+        if (instruction && moon && performance.now() - orbitInstructionAt < 100) {
+          // The pilot's seat in orbit: forward along the orbit, looking down
+          // at the moon's horizon.
+          moon.getWorldPosition(moonPosition);
+          const moonRadius = (moon.geometry.boundingSphere?.radius ?? 30) * moon.scale.x;
+          up.copy(shipPosition).sub(moonPosition).normalize();
+          forward.copy(instruction.cameraTarget).sub(instruction.cameraPosition);
+          forward.addScaledVector(up, -forward.dot(up));
+          if (forward.lengthSq() < 1e-6) forward.set(1, 0, 0).addScaledVector(up, -up.x);
+          forward.normalize();
+          heading.copy(forward);
+          cam.position.copy(shipPosition).addScaledVector(up, moonRadius * 0.02);
+          // Seen from this height, the horizon is this far below level.
+          const dip = Math.acos(Math.min(1, moonRadius / cam.position.distanceTo(moonPosition)));
+          const pitch = dip + HORIZON_ABOVE_CENTER;
+          target
+            .copy(cam.position)
+            .addScaledVector(forward, Math.cos(pitch) * moonRadius)
+            .addScaledVector(up, -Math.sin(pitch) * moonRadius);
+          cam.up.lerp(up, 0.2).normalize();
+        } else {
+          // Traveling: the pilot looks the way the ship is moving.
+          motion.copy(shipPosition).sub(lastShipPosition);
+          if (motion.lengthSq() > 1e-4) heading.lerp(motion.normalize(), 0.08).normalize();
+          cam.position.copy(shipPosition);
+          target.copy(shipPosition).addScaledVector(heading, 100);
+          cam.up.lerp(worldUp, 0.05).normalize();
+        }
       }
+      cam.lookAt(target);
+      lastShipPosition.copy(shipPosition);
       cam.updateMatrixWorld();
-      controls.setLookAt(cam.position.x, cam.position.y, cam.position.z, shipPosition.x, shipPosition.y, shipPosition.z, false);
-      return true;
+      const controls = sceneRef.current.controls;
+      if (controls) {
+        controls.setLookAt(cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, false);
+        if (controls.enabled) controls.enabled = false;
+      }
     };
     cockpitLater(1550, () => {
       inside = true;
@@ -6866,24 +6911,56 @@ export default function ResumeSpace3D({
   leaveCockpitRef.current = () => {
     setCockpitStage("leaving");
     cockpitLater(650, () => {
-      // Behind the black: put the orbit camera straight back, no sweep.
-      cockpitCameraRef.current = (instruction, cam, controls) => {
-        const p = instruction.cameraPosition;
-        const t = instruction.cameraTarget;
-        cam.position.copy(p);
-        if (instruction.cameraUp) cam.up.copy(instruction.cameraUp);
-        cam.lookAt(t);
-        cam.updateMatrixWorld();
-        controls.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, false);
+      // Behind the black, hand the camera back: in orbit, straight to the
+      // orbit camera's pose (no sweep); traveling, to the usual chase view.
+      cockpitFrameRef.current = null;
+      if (isOrbiting()) {
+        cockpitCameraRef.current = (instruction, cam, controls) => {
+          const p = instruction.cameraPosition;
+          const t = instruction.cameraTarget;
+          cam.position.copy(p);
+          if (instruction.cameraUp) cam.up.copy(instruction.cameraUp);
+          cam.lookAt(t);
+          cam.updateMatrixWorld();
+          controls.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, false);
+          cockpitCameraRef.current = null;
+          return true;
+        };
+        hologramDroneRef.current?.setContentSuppressed(false);
+      } else {
+        // Out of the seat to just behind and above the ship, looking the way
+        // it was heading; otherwise the camera stays inside the hull.
         cockpitCameraRef.current = null;
-        return true;
-      };
+        setCockpitScenery(false);
+        const camera = sceneRef.current.camera;
+        const ship = spaceshipRef.current;
+        const controls = sceneRef.current.controls;
+        if (camera && ship) {
+          const heading = camera.getWorldDirection(new THREE.Vector3());
+          const hull = new THREE.Box3().setFromObject(ship).getBoundingSphere(new THREE.Sphere());
+          const size = hull.radius || 10;
+          const position = hull.center.clone().addScaledVector(heading, -size * 3).add(new THREE.Vector3(0, size * 0.9, 0));
+          const lookAt = hull.center.clone().addScaledVector(heading, size);
+          camera.up.set(0, 1, 0);
+          camera.position.copy(position);
+          camera.lookAt(lookAt);
+          camera.updateMatrixWorld();
+          controls?.setLookAt(position.x, position.y, position.z, lookAt.x, lookAt.y, lookAt.z, false);
+        }
+        if (controls && !controls.enabled) controls.enabled = true;
+      }
       setCockpitScenery(false);
-      hologramDroneRef.current?.setContentSuppressed(false);
       setCockpitStage("gone");
-      cockpitLater(850, () => setCockpitStage(null));
+      cockpitLater(850, () => {
+        setCockpitStage(null);
+        setCockpitContent(null);
+      });
     });
   };
+  // Arriving at another moon from the cockpit: its details on the screen.
+  useEffect(() => {
+    if (cockpitStage && cockpitStage !== "gone" && overlayContent) setCockpitContent(overlayContent);
+  }, [cockpitStage, overlayContent]);
   useEffect(
     () => () => {
       cockpitTimersRef.current.forEach((timer) => window.clearTimeout(timer));
@@ -20465,6 +20542,7 @@ export default function ResumeSpace3D({
       aboutJourneyPendingEntryRef,
       navigationDistanceRef,
       cockpitCameraRef,
+      cockpitFrameRef,
     });
 
     // Trigger loading complete with camera animation
@@ -25741,12 +25819,22 @@ export default function ResumeSpace3D({
           />
         </div>
       </div>
-      {overlayContent && cockpitStage && (
+      {cockpitContent && cockpitStage && (
         <CockpitView
-          content={overlayContent}
+          content={cockpitContent}
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
           onLeave={() => leaveCockpitRef.current?.()}
+          // HD-16 experiment: fly the universe from the pilot's seat.
+          navigation={
+            <CockpitNavPanel
+              panelRef={cockpitNavPanelRef}
+              targets={navigationTargets}
+              currentTarget={navCurrentTargetResolved}
+              isNavigating={navigationDistance !== null}
+              onNavigate={handleCockpitNavigate}
+            />
+          }
         />
       )}
       {overlayContent && moonHtmlVisible && (

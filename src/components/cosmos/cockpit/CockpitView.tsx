@@ -145,9 +145,11 @@ interface Props {
   /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
   gone?: boolean;
   onLeave: () => void;
+  /** The universe's navigation, shown at the windshield so you can fly from here. */
+  navigation?: React.ReactNode;
 }
 
-const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave }) => {
+const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, navigation }) => {
   const [view, setView] = useState<View>("front");
   const [moving, setMoving] = useState(false);
   // How long the current camera move takes, so the transform eases over it.
@@ -443,6 +445,10 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
             </span>
           </button>
         ) : null,
+      )}
+
+      {navigation && view === "front" && !moving && stage === "inside" && (
+        <div className="cockpit-navigation">{navigation}</div>
       )}
 
       <div className="cockpit-bar">
