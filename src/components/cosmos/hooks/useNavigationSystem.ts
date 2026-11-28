@@ -1972,7 +1972,12 @@ export const useNavigationSystem = (deps: {
             ) {
               tvPreviewControllerRef.current.fadeOut();
             }
+            // In the cockpit, the flight cam stays on through the trip: the
+            // navicomputer shows it once the target is locked. It goes at
+            // arrival, as the feeds always do.
+            const inCockpit = deps.cockpitSettledRef?.current != null;
             if (
+              !inCockpit &&
               dashcamControllerRef.current &&
               dashcamControllerRef.current.phase !== "hidden" &&
               dashcamControllerRef.current.phase !== "outro_terminator"

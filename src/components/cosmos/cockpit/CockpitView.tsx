@@ -7,7 +7,7 @@ import MoonOrbitHtmlPortfolio from "../MoonOrbitHtmlPortfolio";
 import TVStaticOverlay from "../TVStaticOverlay";
 import MatrixEffect from "../MatrixEffect";
 import CockpitHud from "./CockpitHud";
-import CockpitNavConsole, { type NavConsoleProps } from "./CockpitNavConsole";
+import CockpitNavConsole, { type NavConsoleProps, type NavPick } from "./CockpitNavConsole";
 import MonitorSurface, { type Point } from "./MonitorSurface";
 import CockpitScanner from "./CockpitScanner";
 import type { HoloBody } from "./CockpitHoloMap";
@@ -206,6 +206,9 @@ const CockpitView: React.FC<Props> = ({
   const [pressed, setPressed] = useState<"left" | "right" | null>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [program, setProgram] = useState<Program | null>(null);
+  // The navicomputer's destination picked on its chart, waiting for Engage;
+  // shared by its wall screen and its close-up.
+  const [navPick, setNavPick] = useState<NavPick | null>(null);
   // The program last run, which the monitor keeps showing from across the cockpit.
   const [lastProgram, setLastProgram] = useState<Program | null>(null);
   const [glitch, setGlitch] = useState<Glitch | null>(null);
@@ -510,7 +513,12 @@ const CockpitView: React.FC<Props> = ({
           )}
           {showNavScreen && navConsole && (
             <MonitorSurface corners={SURFACE_CORNERS.nav} {...navLayout}>
-              <CockpitNavConsole {...navConsole} style={{ left: 0, top: 0, width: "100%", height: "100%" }} />
+              <CockpitNavConsole
+                {...navConsole}
+                picked={navPick}
+                onPick={setNavPick}
+                style={{ left: 0, top: 0, width: "100%", height: "100%" }}
+              />
             </MonitorSurface>
           )}
         </div>
@@ -538,7 +546,7 @@ const CockpitView: React.FC<Props> = ({
 
         {/* The navicomputer, live over the right wall's zoomed monitor. */}
         {view === "navmonitor" && !moving && navConsole && (
-          <CockpitNavConsole {...navConsole} style={onScreen(NAV_MONITOR_SCREEN, at)} />
+          <CockpitNavConsole {...navConsole} picked={navPick} onPick={setNavPick} style={onScreen(NAV_MONITOR_SCREEN, at)} />
         )}
 
         {/* The monitor's screen, live HTML over the zoomed painting so it stays sharp. */}

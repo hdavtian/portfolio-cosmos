@@ -1,13 +1,13 @@
 import React from "react";
 import CockpitHud from "./CockpitHud";
+import CockpitHoloMap, { type HoloBody } from "./CockpitHoloMap";
 
 /**
  * HD-16: the navicomputer on the cockpit's right wall ("Systems"). The
- * destinations as a list (the same targets and the same navigate call as the
- * universe's left-hand navigation), a holographic map of the system in the
- * middle, and on the right the travel readout and the targeting feed. Picking
- * a destination starts the trip; you can stay here and watch it, or turn back
- * to the windshield.
+ * holographic chart fills most of the screen; picking a body on it lays in a
+ * destination, shown on the right with Engage and Clear, so travel is two
+ * steps. Above that, the targeting feed (the flight cam once in light
+ * speed); along the bottom, the travel readout.
  */
 
 export interface NavConsoleTarget {
@@ -17,19 +17,27 @@ export interface NavConsoleTarget {
   parentId?: string;
 }
 
+export interface NavPick {
+  id: string;
+  type: "section" | "moon";
+}
+
 export interface NavConsoleProps {
   targets: NavConsoleTarget[];
   currentTarget: string | null;
   isNavigating: boolean;
   onNavigate: (targetId: string, targetType: "section" | "moon") => void;
-  /** The holographic map of the system, if the host provides one. */
-  holoMap?: React.ReactNode;
+  /** What the holographic chart shows, read live. */
+  getBodies?: () => HoloBody[];
   /** The targeting computer's feed, if the host provides one. */
   targeting?: React.ReactNode;
 }
 
 interface Props extends NavConsoleProps {
   style: React.CSSProperties;
+  /** The destination picked on the chart, waiting for Engage. */
+  picked: NavPick | null;
+  onPick: (pick: NavPick | null) => void;
 }
 
 const CockpitNavConsole: React.FC<Props> = ({
@@ -38,60 +46,111 @@ const CockpitNavConsole: React.FC<Props> = ({
   currentTarget,
   isNavigating,
   onNavigate,
-  holoMap,
+  getBodies,
   targeting,
+  picked,
+  onPick,
 }) => {
-  const planets = targets.filter((target) => target.type === "section");
-  const moonsOf = (planetId: string) => targets.filter((target) => target.type === "moon" && target.parentId === planetId);
-  const orphanMoons = targets.filter(
-    (target) => target.type === "moon" && !planets.some((planet) => planet.id === target.parentId),
-  );
+  const pickedTarget = picked
+    ? targets.find((t) => t.id.toLowerCase() === picked.id.toLowerCase())
+    : undefined;
+  const pickedParent = pickedTarget?.parentId
+    ? targets.find((t) => t.id === pickedTarget.parentId)
+    : undefined;
+  const pickedLabel = pickedTarget?.label ?? picked?.id ?? "";
+  const alreadyThere =
+    !!picked &&
+    !isNavigating &&
+    currentTarget?.toLowerCase() === picked.id.toLowerCase();
 
-  const item = (target: NavConsoleTarget, nested = false) => (
-    <li key={target.id}>
-      <button
-        type="button"
-        className={`cockpit-nav__target${nested ? " is-moon" : ""}${currentTarget === target.id ? " is-current" : ""}`}
-        onClick={() => onNavigate(target.id, target.type)}
-      >
-        <span className="cockpit-nav__glyph" aria-hidden="true">
-          {nested ? "◦" : "◉"}
-        </span>
-        {target.label}
-      </button>
-    </li>
-  );
+  const engage = () => {
+    if (!picked) return;
+    onNavigate(picked.id, picked.type);
+    onPick(null);
+  };
 
   return (
-    <div className="cockpit-screen cockpit-screen--on cockpit-screen--running cockpit-nav" style={style}>
+    <div
+      className="cockpit-screen cockpit-screen--on cockpit-screen--running cockpit-nav"
+      style={style}
+    >
       <header className="cockpit-nav__header">
         <span>NAVICOMPUTER</span>
-        <span className={`cockpit-nav__state${isNavigating ? " is-active" : ""}`}>
-          {isNavigating ? "COURSE LAID IN" : "AWAITING COURSE"}
+        <span
+          className={`cockpit-nav__state${isNavigating ? " is-active" : ""}`}
+        >
+          {isNavigating
+            ? "COURSE LAID IN"
+            : picked
+              ? "DESTINATION SET"
+              : "AWAITING COURSE"}
         </span>
       </header>
       <div className="cockpit-nav__body">
-        <nav className="cockpit-nav__list" aria-label="Destinations">
-          <ul>
-            {planets.map((planet) => (
-              <React.Fragment key={planet.id}>
-                {item(planet)}
-                {moonsOf(planet.id).map((moon) => item(moon, true))}
-              </React.Fragment>
-            ))}
-            {orphanMoons.map((moon) => item(moon, true))}
-          </ul>
-        </nav>
         <div className="cockpit-nav__map">
-          {holoMap ?? <p className="cockpit-nav__placeholder">HOLOGRAPHIC CHART OFFLINE</p>}
+          {getBodies ? (
+            <CockpitHoloMap
+              getBodies={getBodies}
+              currentTarget={currentTarget}
+              pickedTarget={picked?.id ?? null}
+              onPick={(id, type) => onPick({ id, type })}
+            />
+          ) : (
+            <p className="cockpit-nav__placeholder">
+              HOLOGRAPHIC CHART OFFLINE
+            </p>
+          )}
         </div>
         <aside className="cockpit-nav__side">
-          <CockpitHud style={{}} variant="console" />
           <div className="cockpit-nav__targeting">
-            {targeting ?? <p className="cockpit-nav__placeholder">TARGETING IDLE</p>}
+            {targeting ?? (
+              <p className="cockpit-nav__placeholder">TARGETING IDLE</p>
+            )}
           </div>
+          <section
+            className={`cockpit-nav__dest${picked ? " is-set" : ""}`}
+            aria-label="Destination"
+          >
+            <div className="cockpit-nav__dest-label">DESTINATION</div>
+            {picked ? (
+              <>
+                <div className="cockpit-nav__dest-name">{pickedLabel}</div>
+                <div className="cockpit-nav__dest-sub">
+                  {pickedParent
+                    ? `Moon of ${pickedParent.label}`
+                    : picked.type === "moon"
+                      ? "Moon"
+                      : "System destination"}
+                </div>
+                <div className="cockpit-nav__dest-actions">
+                  <button
+                    type="button"
+                    className="cockpit-nav__engage"
+                    onClick={engage}
+                    disabled={alreadyThere}
+                  >
+                    {alreadyThere ? "You are here" : "Engage"}
+                  </button>
+                  <button
+                    type="button"
+                    className="cockpit-nav__clear"
+                    onClick={() => onPick(null)}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="cockpit-nav__dest-sub">
+                Pick a destination on the chart.
+              </div>
+            )}
+          </section>
         </aside>
       </div>
+      <footer className="cockpit-nav__footer">
+        <CockpitHud style={{}} variant="console" />
+      </footer>
     </div>
   );
 };

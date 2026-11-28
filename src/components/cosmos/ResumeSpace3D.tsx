@@ -171,7 +171,7 @@ import MoonOrbitHtmlLayout from "./MoonOrbitHtmlLayout";
 import { buildMoonPortfolioPayload } from "./moonPortfolioSelector";
 import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } from "./moonSurface";
 import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
-import CockpitHoloMap, { type HoloBody } from "./cockpit/CockpitHoloMap";
+import type { HoloBody } from "./cockpit/CockpitHoloMap";
 import CockpitTargeting from "./cockpit/CockpitTargeting";
 import "./cockpit/CockpitButton.scss";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -7036,6 +7036,12 @@ export default function ResumeSpace3D({
     cockpitStageRef.current = "leaving";
     setCockpitStage("leaving");
     cockpitSettledRef.current = null;
+    // The flight cam ran on through the trip for the navicomputer; outside,
+    // the feeds end when travel starts, so it goes now.
+    const flightCam = dashcamControllerRef.current;
+    if (flightCam && tvPreviewControllerRef.current?.phase === "hidden" && flightCam.phase !== "hidden") {
+      flightCam.fadeOut();
+    }
     if (kind === "handoff") {
       // The destination is already moving the camera: release it now (the
       // curtain covers the cut), bring back the memories and labels, and
@@ -7154,7 +7160,7 @@ export default function ResumeSpace3D({
   // destinations' anchors, and the ship.
   const holoPosition = new THREE.Vector3();
   const getHoloBodies = (): HoloBody[] => {
-    const bodies: HoloBody[] = [{ id: "sun", label: "Sun", kind: "sun", x: 0, y: 0, z: 0, targetId: "home", targetType: "section" }];
+    const bodies: HoloBody[] = [{ id: "sun", label: "Sun", kind: "sun", x: 0, y: 0, z: 0 }];
     const moonLabels = new Map(navigationTargets.filter((t) => t.type === "moon").map((t) => [t.id.toLowerCase(), t.label]));
     for (const item of itemsRef.current) {
       const data = item?.mesh?.userData as Record<string, unknown> | undefined;
@@ -7199,6 +7205,9 @@ export default function ResumeSpace3D({
     }
     return bodies;
   };
+
+  // The flight cam, for the navicomputer's screen during light speed.
+  const getFlightCam = useCallback(() => dashcamControllerRef.current, [dashcamControllerRef]);
 
   // The ship's heading in the x/z plane, for the proximity scanner (nose up).
   const shipNoseScratch = new THREE.Vector3();
@@ -26079,14 +26088,15 @@ export default function ResumeSpace3D({
             currentTarget: navCurrentTargetResolved,
             isNavigating: navigationDistance !== null,
             onNavigate: handleCockpitNavigate,
-            holoMap: (
-              <CockpitHoloMap
-                getBodies={getHoloBodies}
-                currentTarget={navCurrentTargetResolved}
-                onNavigate={handleCockpitNavigate}
+            getBodies: getHoloBodies,
+            targeting: (
+              <CockpitTargeting
+                phase={tvPhase}
+                flightPhase={dashcamPhase}
+                travelPhase={navigationTravelPhase}
+                getFlightCam={getFlightCam}
               />
             ),
-            targeting: <CockpitTargeting phase={tvPhase} />,
           }}
           // HD-16 experiment: fly the universe from the pilot's seat.
           navigation={

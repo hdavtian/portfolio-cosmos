@@ -1,16 +1,17 @@
 import React, { useEffect, useRef } from "react";
+import type { DashcamController } from "../dashcamTV";
 
 /**
- * HD-16: the targeting computer on the navicomputer. The universe's own
- * target preview (TargetPreviewTVPanel) keeps rendering while the cockpit is
- * open, just out of sight; this mirrors its canvas frame by frame, so there
- * is no second render of the scene and no tug of war over which canvas the
- * preview draws into.
+ * HD-16: the targeting computer on the navicomputer. While a target is being
+ * acquired it shows the universe's own target preview (TargetPreviewTVPanel),
+ * mirrored frame by frame from its canvas; once the target is locked and the
+ * ship under way, it switches to the flight cam, the same feed the universe's
+ * panel shows on its Flight tab. Neither renders the scene a second time.
  */
 
 type Phase = "hidden" | "intro" | "static_pre" | "live_feed" | "outro_terminator" | string;
 
-const STATUS: Record<string, string> = {
+const TARGET_STATUS: Record<string, string> = {
   hidden: "TARGETING IDLE",
   intro: "ACQUIRING SIGNAL…",
   static_pre: "ACQUIRING SIGNAL…",
@@ -18,12 +19,36 @@ const STATUS: Record<string, string> = {
   outro_terminator: "SIGNAL LOST",
 };
 
-const CockpitTargeting: React.FC<{ phase: Phase }> = ({ phase }) => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const live = phase !== "hidden";
+const FLIGHT_STATUS: Record<string, string> = {
+  intro: "FLIGHT CAM · CONNECTING…",
+  static_pre: "FLIGHT CAM · CONNECTING…",
+  live_feed: "FLIGHT CAM · LIVE",
+  outro_terminator: "FLIGHT CAM · FEED ENDED",
+};
 
+// The travel phases in which the flight cam replaces the targeting feed: the
+// target is locked and the ship is under way (short hops never reach light
+// speed, so cruising counts too).
+const FLIGHT_PHASES = new Set(["transit_cruise", "lightspeed_engaged", "arrival_approach"]);
+
+interface Props {
+  /** The target preview's phase. */
+  phase: Phase;
+  /** The flight cam's phase. */
+  flightPhase?: Phase;
+  /** Where the trip is (under way: the flight cam). */
+  travelPhase?: string;
+  getFlightCam?: () => DashcamController | null;
+}
+
+const CockpitTargeting: React.FC<Props> = ({ phase, flightPhase = "hidden", travelPhase, getFlightCam }) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const flight = !!getFlightCam && flightPhase !== "hidden" && FLIGHT_PHASES.has(travelPhase ?? "");
+  const live = flight || phase !== "hidden";
+
+  // Targeting: copy the target preview's canvas each frame.
   useEffect(() => {
-    if (!live) return;
+    if (!live || flight) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
@@ -40,12 +65,29 @@ const CockpitTargeting: React.FC<{ phase: Phase }> = ({ phase }) => {
     };
     frame = requestAnimationFrame(copy);
     return () => cancelAnimationFrame(frame);
-  }, [live]);
+  }, [live, flight]);
+
+  // Flight cam: this canvas becomes one of the feed's screens.
+  useEffect(() => {
+    if (!flight) return;
+    const canvas = canvasRef.current;
+    const cam = getFlightCam?.();
+    if (!canvas || !cam) return;
+    cam.addDisplay(canvas);
+    return () => cam.removeDisplay(canvas);
+  }, [flight, getFlightCam]);
+
+  const status = flight ? (FLIGHT_STATUS[flightPhase] ?? "FLIGHT CAM") : (TARGET_STATUS[phase] ?? "TARGETING");
 
   return (
-    <div className={`cockpit-targeting${live ? " is-live" : ""}`}>
-      <div className="cockpit-targeting__label">{STATUS[phase] ?? "TARGETING"}</div>
-      {live ? <canvas ref={canvasRef} className="cockpit-targeting__feed" /> : <div className="cockpit-targeting__idle" />}
+    <div className={`cockpit-targeting${live ? " is-live" : ""}${flight ? " is-flight" : ""}`}>
+      <div className="cockpit-targeting__label">{status}</div>
+      {live ? (
+        // Keyed so the switch to the flight cam starts from a fresh canvas.
+        <canvas key={flight ? "flight" : "target"} ref={canvasRef} className="cockpit-targeting__feed" />
+      ) : (
+        <div className="cockpit-targeting__idle" />
+      )}
     </div>
   );
 };
