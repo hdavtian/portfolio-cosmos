@@ -69,8 +69,9 @@ const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: st
 ];
 
 // The travel display projected on the windshield: across the lower middle
-// panes, just above the dashboard (panorama pixels).
-const HUD_ON_GLASS: Rect = { x: 880, y: 262, w: 412, h: 110 };
+// panes, below the arc of the round centre window and above the dashboard,
+// on clear glass (panorama pixels).
+const HUD_ON_GLASS: Rect = { x: 880, y: 292, w: 412, h: 96 };
 
 // Indicator lights that pulse on the panorama (fractions of its size).
 const LIGHTS = [
