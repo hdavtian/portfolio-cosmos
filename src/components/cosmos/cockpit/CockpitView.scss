@@ -262,6 +262,62 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   padding: 12px 16px;
 }
 
+// The tech registry on the big screen: a grid of chips, rather than the
+// narrow column the three-panel details view uses (which stays as it was).
+.cockpit-screen .moon-tech {
+  gap: 12px;
+
+  .moon-tech__label {
+    font-size: 13px;
+  }
+
+  .moon-tech__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    padding-left: 0;
+
+    &::before {
+      display: none;
+    }
+  }
+
+  .moon-tech__chip {
+    justify-content: center;
+    min-height: 46px;
+    padding: 10px 14px;
+    border: 1px solid rgba(90, 210, 255, 0.3);
+    border-radius: 3px;
+    background: rgba(20, 60, 100, 0.75);
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-align: center;
+
+    &::before {
+      display: none;
+    }
+
+    &:hover,
+    &.moon-tech__chip--active {
+      border-color: rgba(36, 161, 111, 0.9);
+      background: rgba(36, 161, 111, 0.88);
+      color: #f2fffb;
+      box-shadow: 0 0 12px rgba(36, 161, 111, 0.35);
+    }
+
+    &.moon-tech__chip--locked {
+      border-color: rgba(255, 170, 32, 0.7);
+      background: rgba(255, 170, 32, 0.15);
+      color: #ffcc66;
+    }
+  }
+
+  .moon-tech__chip-text {
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 // The overlay is a canvas, which doesn't stretch to its insets on its own.
 .cockpit-screen__static {
   position: absolute;
