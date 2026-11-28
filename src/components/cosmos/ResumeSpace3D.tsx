@@ -1455,10 +1455,9 @@ const EXPERIENCE_MOON_OVERLAY_TEXTURE_BY_JOB_ID: Record<string, string> = {
   stormscape: "/textures/custom-planet-textures/stormscape.jpg",
 };
 
-// HD-15 trial: these moons wear their company's own surface (moonSurface.ts)
-// in place of the see-through screenshot shell.
-const MOON_SURFACE_TRIAL = new Set(["boingo", "rpa", "earthlink"]);
-// A trial moon with no color of its own and no portfolio core.
+// HD-15: every job moon wears its company's own surface (moonSurface.ts) in
+// place of the old see-through screenshot shell.
+// A moon with no color of its own and no portfolio core.
 const MOON_SURFACE_DEFAULT_COLOR = "#8fb8ff";
 
 const EXPERIENCE_MOON_BASE_TEXTURES: string[] = [
@@ -2227,7 +2226,7 @@ export default function ResumeSpace3D({
   const [moonHtmlClosing, setMoonHtmlClosing] = useState(false);
   const moonHtmlCloseTimerRef = useRef<number | null>(null);
   const MOON_HTML_CLOSE_MS = 450;
-  // HD-16 trial: "See details" on a trial moon opens the Falcon's cockpit.
+  // HD-16: "See details" at a moon opens the Falcon's cockpit.
   // "gone" plays the curtain lifting after leaving, before unmounting.
   const [cockpitStage, setCockpitStage] = useState<CockpitStage | "gone" | null>(null);
   // While set, the cockpit drives the camera in place of the orbit camera.
@@ -6814,7 +6813,7 @@ export default function ResumeSpace3D({
     },
   });
 
-  // ── HD-16 trial: the cockpit ────────────────────────────────────────
+  // ── HD-16: the cockpit ────────────────────────────────────────
   const leaveCockpitRef = useRef<((kind?: "user" | "handoff") => void) | null>(null);
   cockpitStageRef.current = cockpitStage;
   /**
@@ -6882,10 +6881,8 @@ export default function ResumeSpace3D({
     cockpitOrbitLinesRef.current = null;
   };
   enterCockpitRef.current = (source = "details") => {
-    // "See details" opens it only on the trial moons (the others keep the
-    // three-panel view); the button and the sticky preference anywhere the
-    // cockpit is allowed.
-    if (source === "details" && !MOON_SURFACE_TRIAL.has(orbitCompanySlugRef.current ?? "")) return false;
+    // "See details" opens it at any moon; the button and the sticky
+    // preference anywhere the cockpit is allowed.
     if (source !== "details" && cockpitBlockedReason()) return false;
     const camera = sceneRef.current.camera;
     const ship = spaceshipRef.current;
@@ -16218,7 +16215,8 @@ export default function ResumeSpace3D({
     });
 
     hologramDroneRef.current.setOnSeeDetails(() => {
-      // HD-16 trial: a trial moon's details open in the cockpit instead.
+      // HD-16: a moon's details open in the cockpit (the HTML layout
+      // below remains only if the cockpit can't open).
       if (enterCockpitRef.current?.("details")) return;
       debugLog("drone", "See details clicked — transitioning to HTML layout");
       setMoonIntroComplete(true);
@@ -16949,7 +16947,7 @@ export default function ResumeSpace3D({
     const experienceStartOffset = Math.PI * 0.15;
     const experienceMoonMeshes: THREE.Mesh[] = [];
 
-    // HD-15: what a trial moon's surface is made of. The skin picked in the
+    // HD-15: what a moon's surface is made of. The skin picked in the
     // admin wins; then the job's portfolio screenshots (as "See details"
     // finds them); then the old hard-coded homepage; else none, and the
     // surface draws a made-up homepage in the moon's color.
@@ -16980,7 +16978,7 @@ export default function ResumeSpace3D({
         EXPERIENCE_MOON_OVERLAY_TEXTURE_BY_JOB_ID[job.slug];
       const baseTextureUrl =
         EXPERIENCE_MOON_BASE_TEXTURES[i % EXPERIENCE_MOON_BASE_TEXTURES.length];
-      const surfaceColor = MOON_SURFACE_TRIAL.has(job.slug) ? moonColorFor(job) : null;
+      const surfaceColor = moonColorFor(job);
 
       // Job moons should be clickable with section index 2+i
       // (section 0 = hero+summary, section 1 = skills, sections 2+ = jobs)
