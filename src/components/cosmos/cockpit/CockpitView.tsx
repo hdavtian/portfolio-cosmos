@@ -258,7 +258,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
     go("left", ZOOM_MS);
   }, [go, moving, view]);
 
-  // Where each side's turn control takes us from here, and its name.
+  // Where each side of the window takes us from here, and its name. From the
+  // monitor, both sides back out to the wall it's on.
   const turns: Partial<Record<"left" | "right", { to: View; label: string }>> =
     view === "front"
       ? { left: { to: "left", label: "Ship's computer" }, right: { to: "right", label: "Systems" } }
@@ -266,10 +267,12 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
         ? { right: { to: "front", label: "Windshield" } }
         : view === "right"
           ? { left: { to: "front", label: "Windshield" } }
-          : {};
+          : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
-    if (target && !moving) go(target.to, PAN_MS);
+    if (!target || moving) return;
+    if (view === "monitor") leaveComputer();
+    else go(target.to, PAN_MS);
   };
 
   // The painting drifts against the mouse (CSS variables, so drifting doesn't
@@ -410,7 +413,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
 
       <div className="cockpit-vignette" aria-hidden="true" />
 
-      {/* Turn controls at the sides, lit as the mouse nears a side we can turn toward. */}
+      {/* Each side of the window is a clickable strip where there's somewhere to
+          go, lit as the mouse nears it, its arrow pointing the way. */}
       {(["left", "right"] as const).map((side) =>
         turns[side] ? (
           <button
@@ -419,20 +423,17 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
             className={`cockpit-turn cockpit-turn--${side}${near === side ? " is-near" : ""}`}
             onClick={() => turn(side)}
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={side === "left" ? "M15 4l-8 8 8 8" : "M9 4l8 8-8 8"} />
-            </svg>
-            <span>{turns[side]!.label}</span>
+            <span className="cockpit-turn__sign">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={side === "left" ? "M15 4l-8 8 8 8" : "M9 4l8 8-8 8"} />
+              </svg>
+              <span>{turns[side]!.label}</span>
+            </span>
           </button>
         ) : null,
       )}
 
       <div className="cockpit-bar">
-        {view === "monitor" && (
-          <button type="button" className="cockpit-button" onClick={leaveComputer}>
-            ◂ Back
-          </button>
-        )}
         <button type="button" className="cockpit-button cockpit-button--leave" onClick={onLeave}>
           Leave cockpit
         </button>
