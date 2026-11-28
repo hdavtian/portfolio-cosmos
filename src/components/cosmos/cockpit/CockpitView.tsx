@@ -6,6 +6,7 @@ import MoonOrbitHtmlTechChips from "../MoonOrbitHtmlTechChips";
 import MoonOrbitHtmlPortfolio from "../MoonOrbitHtmlPortfolio";
 import TVStaticOverlay from "../TVStaticOverlay";
 import MatrixEffect from "../MatrixEffect";
+import CockpitHud from "./CockpitHud";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
 
@@ -66,6 +67,10 @@ const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: st
   { id: "console", view: "front", rect: { x: 869, y: 429, w: 429, h: 81 }, label: "Ship's computer", hint: "Projects, roles and tech" },
   { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 386, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
 ];
+
+// The travel display projected on the windshield: across the lower middle
+// panes, just above the dashboard (panorama pixels).
+const HUD_ON_GLASS: Rect = { x: 880, y: 262, w: 412, h: 110 };
 
 // Indicator lights that pulse on the panorama (fractions of its size).
 const LIGHTS = [
@@ -390,6 +395,10 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
               </span>
             </button>
           ))}
+
+        {/* Travel messages and readouts on the glass, at the windshield. */}
+        {/* Mounted for the whole visit so it misses nothing; seen only at the windshield. */}
+        <CockpitHud style={onScreen(HUD_ON_GLASS, at)} hidden={view !== "front" || moving || stage !== "inside"} />
 
         {/* The monitor's screen, live HTML over the zoomed painting so it stays sharp. */}
         {view === "monitor" && screenOn && (

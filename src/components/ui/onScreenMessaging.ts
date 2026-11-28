@@ -14,6 +14,12 @@ type OnScreenTelemetryListener = (telemetry: OnScreenTelemetry) => void;
 
 let onScreenMessageId = 0;
 const listeners = new Set<OnScreenMessageListener>();
+// The last few messages, for a display that appears mid-trip (the cockpit's
+// HUD on the glass) to catch up on what has been said.
+const RECENT_LIMIT = 8;
+const recentMessages: OnScreenMessage[] = [];
+
+export const getRecentOnScreenMessages = (): readonly OnScreenMessage[] => recentMessages;
 const telemetryListeners = new Set<OnScreenTelemetryListener>();
 let telemetryState: OnScreenTelemetry = {
   distance: null,
@@ -41,6 +47,8 @@ export const onScreenMessage = (
     createdAt: Date.now(),
     durationMs: options?.durationMs ?? 5000,
   };
+  recentMessages.push(message);
+  if (recentMessages.length > RECENT_LIMIT) recentMessages.shift();
   listeners.forEach((listener) => listener(message));
   return message;
 };
