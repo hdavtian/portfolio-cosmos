@@ -6827,7 +6827,14 @@ export default function ResumeSpace3D({
     if (careerGalleryActiveRef.current || careerGalleryEnteringRef.current) return "the Career Gallery";
     if (orbitalPortfolioActiveRef.current) return "the Portfolio";
     if (skillsLatticeActiveRef.current) return "Skills";
-    if (aboutMemorySquareActiveRef.current || (aboutJourneyRef.current?.phase ?? 0) !== 0) return "About";
+    // About's journey starts its first stage (TRANSIT, the trip there) the
+    // moment it's chosen; only the journey proper takes the cockpit away, as
+    // the other destinations do on arrival.
+    if (
+      aboutMemorySquareActiveRef.current ||
+      (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) > AboutJourneyPhase.TRANSIT
+    )
+      return "About";
     if (shipExploreModeRef.current || manualFlightModeRef.current || shipStagingModeRef.current || inspectFalconModeRef.current)
       return "this flight mode";
     if (destinationHasCamera()) return "this destination";
