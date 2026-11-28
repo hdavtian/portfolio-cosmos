@@ -112,6 +112,8 @@ export const useNavigationSystem = (deps: {
   exitFocusRequestRef: React.MutableRefObject<boolean>;
   shipCinematicRef: React.MutableRefObject<{ active: boolean } | null>;
   insideShipRef: React.MutableRefObject<boolean>;
+  /** HD-16: from the cockpit, whether its view has settled (null outside it). */
+  cockpitSettledRef?: React.MutableRefObject<boolean | null>;
   missionLog: (message: string) => void;
   vlog: (message: string) => void;
   shipLog: (
@@ -1870,6 +1872,12 @@ export const useNavigationSystem = (deps: {
               behindDot > 0.93 && lookDot > 0.85 && controlTargetErr < 20;
           }
         }
+
+        // From the cockpit the camera sits at the ship, so the check above
+        // passes at once; wait instead for the cockpit's view to settle
+        // facing forward with its bank levelled.
+        const cockpitSettled = deps.cockpitSettledRef?.current;
+        if (cockpitSettled !== null && cockpitSettled !== undefined) cameraReady = cockpitSettled;
 
         const holdForCamera =
           pauseElapsed >= MIN_PAUSE_DURATION &&

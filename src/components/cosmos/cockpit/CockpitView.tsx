@@ -140,7 +140,8 @@ const onScreen = (rect: Rect, at: { k: number; tx: number; ty: number }) => ({
 });
 
 interface Props {
-  content: OverlayContent;
+  /** The moon's details for the ship's computer; null away from a moon. */
+  content: OverlayContent | null;
   stage: CockpitStage;
   /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
   gone?: boolean;
@@ -183,15 +184,20 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const techEntries: JobTechEntry[] = content.jobTech ?? [];
+  const title = content?.title ?? "In flight";
+  const techEntries: JobTechEntry[] = content?.jobTech ?? [];
   const hasPortfolio =
-    !!content.moonPortfolio &&
+    !!content?.moonPortfolio &&
     content.moonPortfolio.tabs.length > 0 &&
     content.moonPortfolio.tabs.some((t) => t.cards.length > 0);
   const programs = useMemo<Program[]>(
-    () => (hasPortfolio ? ["portfolio", "narrative", "tech"] : ["narrative", "tech"]),
-    [hasPortfolio],
+    () => (!content ? [] : hasPortfolio ? ["portfolio", "narrative", "tech"] : ["narrative", "tech"]),
+    [content, hasPortfolio],
   );
+  // A moon's details that arrived while flying: the ship's computer calls for
+  // attention until its screen has been opened on them ("See details").
+  const [seenTitle, setSeenTitle] = useState<string | null>(null);
+  const incoming = !!content && content.title !== seenTitle;
 
   /**
    * Loads a program on the screen through a random glitch: never the same
@@ -248,11 +254,12 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
     const zoomIn = () =>
       go("monitor", ZOOM_MS, () => {
         setScreenOn(true);
-        run(programs[0]);
+        if (content) setSeenTitle(content.title);
+        if (programs[0]) run(programs[0]);
       });
     if (view === "left") zoomIn();
     else if (view !== "monitor") go("left", PAN_MS, zoomIn);
-  }, [go, moving, programs, run, view]);
+  }, [content, go, moving, programs, run, view]);
 
   /** Out of the monitor, back to the left wall. */
   const leaveComputer = useCallback(() => {
@@ -265,9 +272,12 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   // Where each side of the window takes us from here, and its name. From the
   // monitor, both sides back out to the wall it's on. The way back to the
   // windshield shows just its arrow (`quiet`): you can see where it goes.
-  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean }>> =
+  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean; alert?: boolean }>> =
     view === "front"
-      ? { left: { to: "left", label: "Ship's computer" }, right: { to: "right", label: "Systems" } }
+      ? {
+          left: { to: "left", label: incoming ? `Incoming: ${content?.title}` : "Ship's computer", alert: incoming },
+          right: { to: "right", label: "Systems" },
+        }
       : view === "left"
         ? { right: { to: "front", label: "Windshield", quiet: true } }
         : view === "right"
@@ -328,9 +338,9 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   return createPortal(
     <div
       ref={rootRef}
-      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}`}
+      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}`}
       role="dialog"
-      aria-label={`${content.title} — cockpit`}
+      aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
       onPointerLeave={() => setNear(null)}
     >
@@ -386,17 +396,20 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
                   {PROGRAM_TITLES[key]}
                 </button>
               ))}
-              <span className="cockpit-screen__company">{content.title}</span>
+              <span className="cockpit-screen__company">{title}</span>
             </nav>
             <div className={`cockpit-screen__body${glitch === "rgb" ? " cockpit-screen__body--rgb" : ""}`}>
-              {program === "portfolio" && content.moonPortfolio && (
+              {!content && (
+                <p className="cockpit-screen__empty">No transmissions. Fly to a job&apos;s moon to read its records here.</p>
+              )}
+              {program === "portfolio" && content?.moonPortfolio && (
                 <MoonOrbitHtmlPortfolio portfolio={content.moonPortfolio} isExpanded={false} onToggleExpand={() => undefined} />
               )}
               {program === "narrative" && (
                 <MoonOrbitHtmlNarrative
-                  title={content.title}
-                  subtitle={content.subtitle}
-                  sections={content.sections}
+                  title={title}
+                  subtitle={content?.subtitle}
+                  sections={content?.sections ?? []}
                   lockedHighlightTerms={lockedTerms}
                   previewHighlightTerms={previewTerms}
                 />
@@ -432,7 +445,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
           <button
             key={side}
             type="button"
-            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}`}
+            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}${turns[side]!.alert ? " is-alert" : ""}`}
             aria-label={turns[side]!.label}
             title={turns[side]!.label}
             onClick={() => turn(side)}
@@ -455,7 +468,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
         <button type="button" className="cockpit-button cockpit-button--leave" onClick={onLeave}>
           Leave cockpit
         </button>
-        <span className="cockpit-bar__company">{content.title}</span>
+        <span className="cockpit-bar__company">{title}</span>
       </div>
 
       <div className="cockpit-curtain" aria-hidden="true" />

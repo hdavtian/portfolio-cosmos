@@ -172,6 +172,7 @@ import MoonOrbitHtmlLayout from "./MoonOrbitHtmlLayout";
 import { buildMoonPortfolioPayload } from "./moonPortfolioSelector";
 import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } from "./moonSurface";
 import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
+import "./cockpit/CockpitButton.scss";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
@@ -2241,7 +2242,14 @@ export default function ResumeSpace3D({
   const orbitMoonMeshRef = useRef<THREE.Mesh | null>(null);
   const orbitCompanySlugRef = useRef<string | null>(null);
   const labelLayerRef = useRef<HTMLElement | null>(null);
-  const enterCockpitRef = useRef<(() => boolean) | null>(null);
+  const enterCockpitRef = useRef<((source?: "details" | "button" | "auto") => boolean) | null>(null);
+  // Sticky: once the visitor chooses the cockpit, every trip flies from it
+  // (it steps aside at destinations with their own interface) until they
+  // leave it themselves.
+  const cockpitPreferredRef = useRef(false);
+  const cockpitStageRef = useRef<CockpitStage | "gone" | null>(null);
+  // Whether the cockpit can open here, and if not, why (for the button).
+  const [cockpitBlockedBy, setCockpitBlockedBy] = useState<string | null>("loading");
   // Sets the camera last thing before each frame draws while the cockpit is
   // open, in orbit or traveling.
   const cockpitFrameRef = useRef<((camera: THREE.PerspectiveCamera) => void) | null>(null);
@@ -2249,6 +2257,10 @@ export default function ResumeSpace3D({
   // clears the overlay), replaced on arriving at another.
   const [cockpitContent, setCockpitContent] = useState<OverlayContent | null>(null);
   const cockpitNavPanelRef = useRef<HTMLDivElement | null>(null);
+  // While the cockpit flies, whether its view has settled: facing the ship's
+  // nose with the bank levelled out. The autopilot waits for it before a
+  // jump, as it waits for the chase camera otherwise. Null outside the cockpit.
+  const cockpitSettledRef = useRef<boolean | null>(null);
   const [droneSoundEnabled, setDroneSoundEnabled] = useState(false);
   const [droneSoundVolume, setDroneSoundVolume] = useState(0.35);
   const [falconSoundEnabled, setFalconSoundEnabled] = useState(false);
@@ -6634,6 +6646,7 @@ export default function ResumeSpace3D({
     dashcamControllerRef,
     dashcamPhase,
   } = useNavigationSystem({
+    cockpitSettledRef,
     resumeData,
     emitterRef,
     spaceshipRef,
@@ -6801,7 +6814,31 @@ export default function ResumeSpace3D({
   });
 
   // ── HD-16 trial: the cockpit ────────────────────────────────────────
-  const leaveCockpitRef = useRef<(() => void) | null>(null);
+  const leaveCockpitRef = useRef<((kind?: "user" | "handoff") => void) | null>(null);
+  cockpitStageRef.current = cockpitStage;
+  /**
+   * Where the cockpit can't be: the destinations with an interface of their
+   * own (the ship steps aside there) and the ship's special modes. Named for
+   * the button's explanation; null where the cockpit is fine.
+   */
+  const cockpitBlockedReason = (): string | null => {
+    if (isLoading || !sceneReady) return "loading";
+    if (careerGalleryActiveRef.current || careerGalleryEnteringRef.current) return "the Career Gallery";
+    if (orbitalPortfolioActiveRef.current) return "the Portfolio";
+    if (skillsLatticeActiveRef.current) return "Skills";
+    if (aboutMemorySquareActiveRef.current || (aboutJourneyRef.current?.phase ?? 0) !== 0) return "About";
+    if (shipExploreModeRef.current || manualFlightModeRef.current || shipStagingModeRef.current || inspectFalconModeRef.current)
+      return "this flight mode";
+    if (destinationHasCamera()) return "this destination";
+    return null;
+  };
+  /**
+   * A destination has taken the camera: the chase camera has let go of the
+   * ship outside a moon's orbit. This is the moment its entry starts (its
+   * "active" flag only turns on once its camera move has finished, which the
+   * cockpit holding the camera would prevent).
+   */
+  const destinationHasCamera = () => !followingSpaceshipRef.current && !isOrbiting();
   const cockpitLater = (ms: number, fn: () => void) => {
     cockpitTimersRef.current.push(window.setTimeout(fn, ms));
   };
@@ -6812,14 +6849,23 @@ export default function ResumeSpace3D({
     if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = !inside;
     if (labelLayerRef.current) labelLayerRef.current.style.visibility = inside ? "hidden" : "";
   };
-  enterCockpitRef.current = () => {
-    if (!MOON_SURFACE_TRIAL.has(orbitCompanySlugRef.current ?? "")) return false;
+  enterCockpitRef.current = (source = "details") => {
+    // "See details" opens it only on the trial moons (the others keep the
+    // three-panel view); the button and the sticky preference anywhere the
+    // cockpit is allowed.
+    if (source === "details" && !MOON_SURFACE_TRIAL.has(orbitCompanySlugRef.current ?? "")) return false;
+    if (source !== "details" && cockpitBlockedReason()) return false;
     const camera = sceneRef.current.camera;
     const ship = spaceshipRef.current;
-    if (!camera || !ship || !orbitMoonMeshRef.current || cockpitStage) return false;
-    hologramDroneRef.current?.setContentSuppressed(true);
-    setMoonIntroComplete(true);
-    setCockpitContent(overlayContent);
+    if (!camera || !ship || cockpitStageRef.current) return false;
+    cockpitPreferredRef.current = true;
+    const atMoon = isOrbiting() && !!overlayContent;
+    if (atMoon) {
+      hologramDroneRef.current?.setContentSuppressed(true);
+      setMoonIntroComplete(true);
+    }
+    setCockpitContent(atMoon ? overlayContent : null);
+    cockpitStageRef.current = "approach";
     setCockpitStage("approach");
 
     const startedAt = performance.now();
@@ -6831,12 +6877,12 @@ export default function ResumeSpace3D({
     const worldUp = new THREE.Vector3(0, 1, 0);
     const forward = new THREE.Vector3();
     const heading = camera.getWorldDirection(new THREE.Vector3());
-    const motion = new THREE.Vector3();
     const target = new THREE.Vector3();
     // Banking: the ship's own up, the heading a frame ago, and the bank
     // angle, eased.
     const shipQuaternion = new THREE.Quaternion();
     const shipUp = new THREE.Vector3();
+    const shipNose = new THREE.Vector3();
     const lastHeading = heading.clone();
     const turnAxis = new THREE.Vector3();
     let bank = 0;
@@ -6870,6 +6916,12 @@ export default function ResumeSpace3D({
         cam.position.copy(fromPosition).lerp(shipPosition, k * 0.85);
         target.copy(shipPosition);
       } else {
+        // A destination with its own interface has started its entry: let
+        // go of the camera now, before its camera move is disturbed.
+        if (destinationHasCamera()) {
+          leaveCockpitRef.current?.("handoff");
+          return;
+        }
         // Keep the ship and what rides with it out of the windshield,
         // whatever travel or arrival does to them.
         setCockpitScenery(true);
@@ -6891,6 +6943,7 @@ export default function ResumeSpace3D({
           if (forward.lengthSq() < 1e-6) forward.set(1, 0, 0).addScaledVector(up, -up.x);
           forward.normalize();
           heading.copy(forward);
+          cockpitSettledRef.current = true;
           cam.position.copy(shipPosition).addScaledVector(up, moonRadius * 0.02);
           // Seen from this height, the horizon is this far below level.
           const dip = Math.acos(Math.min(1, moonRadius / cam.position.distanceTo(moonPosition)));
@@ -6904,11 +6957,15 @@ export default function ResumeSpace3D({
           // Traveling: the pilot looks the way the ship is moving.
           const now = performance.now();
           const dt = Math.min(0.1, Math.max(1e-3, (now - lastFrameAt) / 1000));
-          motion.copy(shipPosition).sub(lastShipPosition);
-          if (motion.lengthSq() > 1e-4) heading.lerp(motion.normalize(), 0.08).normalize();
+          // Facing where the ship faces: its nose, not its motion. Before a
+          // jump the ship turns in place toward the destination, and a view
+          // led by motion stayed put through the turn, then was still
+          // swinging round as the jump began.
+          ship.getWorldQuaternion(shipQuaternion);
+          shipNose.set(0, 0, 1).applyQuaternion(shipQuaternion).normalize();
+          heading.lerp(shipNose, 1 - Math.exp(-6 * dt)).normalize();
           // Up is the ship's own (its manual roll and any rolls it makes),
           // kept square to the view.
-          ship.getWorldQuaternion(shipQuaternion);
           shipUp.set(0, 1, 0).applyQuaternion(shipQuaternion);
           shipUp.addScaledVector(heading, -shipUp.dot(heading));
           if (shipUp.lengthSq() < 1e-6) shipUp.copy(worldUp);
@@ -6921,6 +6978,7 @@ export default function ResumeSpace3D({
           const wantBank = THREE.MathUtils.clamp(-turnRate * BANK_GAIN, -BANK_MAX, BANK_MAX);
           bank += (wantBank - bank) * (1 - Math.exp(-3 * dt));
           shipUp.applyAxisAngle(heading, bank);
+          cockpitSettledRef.current = heading.dot(shipNose) > 0.999 && Math.abs(bank) < THREE.MathUtils.degToRad(1.5);
           cam.position.copy(shipPosition);
           target.copy(shipPosition).addScaledVector(heading, 100);
           cam.up.lerp(shipUp, 0.3).normalize();
@@ -6944,8 +7002,36 @@ export default function ResumeSpace3D({
     });
     return true;
   };
-  leaveCockpitRef.current = () => {
+  leaveCockpitRef.current = (kind = "user") => {
+    const stage = cockpitStageRef.current;
+    if (!stage || stage === "leaving" || stage === "gone") return;
+    // Leaving by choice turns the sticky preference off; a hand-off to a
+    // destination's own interface keeps it for the next trip.
+    if (kind === "user") cockpitPreferredRef.current = false;
+    cockpitStageRef.current = "leaving";
     setCockpitStage("leaving");
+    cockpitSettledRef.current = null;
+    if (kind === "handoff") {
+      // The destination is already moving the camera: release it now (the
+      // curtain covers the cut), bring back the memories and labels, and
+      // leave the ship's visibility to the destination.
+      cockpitFrameRef.current = null;
+      cockpitCameraRef.current = null;
+      const controls = sceneRef.current.controls;
+      if (controls && !controls.enabled) controls.enabled = true;
+      if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = true;
+      if (labelLayerRef.current) labelLayerRef.current.style.visibility = "";
+      cockpitLater(650, () => {
+        cockpitStageRef.current = "gone";
+        setCockpitStage("gone");
+        cockpitLater(850, () => {
+          cockpitStageRef.current = null;
+          setCockpitStage(null);
+          setCockpitContent(null);
+        });
+      });
+      return;
+    }
     cockpitLater(650, () => {
       // Behind the black, hand the camera back: in orbit, straight to the
       // orbit camera's pose (no sweep); traveling, to the usual chase view.
@@ -6971,7 +7057,8 @@ export default function ResumeSpace3D({
         const camera = sceneRef.current.camera;
         const ship = spaceshipRef.current;
         const controls = sceneRef.current.controls;
-        if (camera && ship) {
+        // A hand-off leaves the camera to the destination taking over.
+        if (kind === "user" && camera && ship) {
           const heading = camera.getWorldDirection(new THREE.Vector3());
           const hull = new THREE.Box3().setFromObject(ship).getBoundingSphere(new THREE.Sphere());
           const size = hull.radius || 10;
@@ -6986,13 +7073,46 @@ export default function ResumeSpace3D({
         if (controls && !controls.enabled) controls.enabled = true;
       }
       setCockpitScenery(false);
+      cockpitStageRef.current = "gone";
       setCockpitStage("gone");
       cockpitLater(850, () => {
+        cockpitStageRef.current = null;
         setCockpitStage(null);
         setCockpitContent(null);
       });
     });
   };
+  // Four times a second: whether the cockpit may open (for the button);
+  // stepping aside when a destination with its own interface takes over;
+  // re-entering for the next trip when the visitor prefers it; and, at a
+  // moon, keeping the Death Star's card away (its details go to the ship's
+  // computer instead).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const blocked = cockpitBlockedReason();
+      setCockpitBlockedBy((current) => (current === blocked ? current : blocked));
+      const stage = cockpitStageRef.current;
+      const open = stage === "approach" || stage === "inside";
+      if (open && blocked) leaveCockpitRef.current?.("handoff");
+      else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null)
+        enterCockpitRef.current?.("auto");
+      if (open && isOrbiting()) hologramDroneRef.current?.setContentSuppressed(true);
+    }, 250);
+    return () => window.clearInterval(timer);
+  });
+  // C opens or leaves the cockpit (not while typing).
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "c" && event.key !== "C") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (event.target as HTMLElement | null)?.isContentEditable) return;
+      if (cockpitStageRef.current) leaveCockpitRef.current?.("user");
+      else enterCockpitRef.current?.("button");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // Arriving at another moon from the cockpit: its details on the screen.
   useEffect(() => {
     if (cockpitStage && cockpitStage !== "gone" && overlayContent) setCockpitContent(overlayContent);
@@ -15987,7 +16107,7 @@ export default function ResumeSpace3D({
 
     hologramDroneRef.current.setOnSeeDetails(() => {
       // HD-16 trial: a trial moon's details open in the cockpit instead.
-      if (enterCockpitRef.current?.()) return;
+      if (enterCockpitRef.current?.("details")) return;
       debugLog("drone", "See details clicked — transitioning to HTML layout");
       setMoonIntroComplete(true);
       setMoonHtmlVisible(true);
@@ -21902,6 +22022,28 @@ export default function ResumeSpace3D({
               {consoleVisible ? "Hide Console" : "Show Console"}
             </button>
           )}
+          {!isLoading && sceneReady && (
+            // HD-16: the cockpit from anywhere it can be (also the C key).
+            <button
+              type="button"
+              className="cosmos-cockpit-button"
+              disabled={!!cockpitBlockedBy}
+              title={
+                cockpitBlockedBy
+                  ? cockpitBlockedBy === "loading"
+                    ? "Cockpit view: available once the universe has loaded"
+                    : cockpitBlockedBy === "this destination"
+                      ? "Cockpit view isn't available right now"
+                      : `Cockpit view isn't available while exploring ${cockpitBlockedBy}`
+                  : "Cockpit view (C)"
+              }
+              onClick={() => enterCockpitRef.current?.("button")}
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              Cockpit view
+            </button>
+          )}
           {!isLoading &&
             orbitPhase === "orbiting" &&
             showOrbitSignTuningControls && (
@@ -25855,12 +25997,12 @@ export default function ResumeSpace3D({
           />
         </div>
       </div>
-      {cockpitContent && cockpitStage && (
+      {cockpitStage && (
         <CockpitView
           content={cockpitContent}
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
-          onLeave={() => leaveCockpitRef.current?.()}
+          onLeave={() => leaveCockpitRef.current?.("user")}
           // HD-16 experiment: fly the universe from the pilot's seat.
           navigation={
             <CockpitNavPanel

@@ -1,0 +1,30 @@
+// HD-16: the universe's "Cockpit view" button, beside Show Console. Greyed
+// out where the cockpit can't be; its tooltip says why.
+.cosmos-cockpit-button {
+  position: absolute;
+  top: 14px;
+  right: 118px;
+  z-index: 10002;
+  padding: 6px 10px;
+  border: 1px solid rgba(122, 201, 255, 0.55);
+  border-radius: 8px;
+  background: rgba(8, 20, 36, 0.84);
+  color: rgba(192, 236, 255, 0.95);
+  box-shadow: 0 0 12px rgba(75, 163, 255, 0.2);
+  font: 700 10px / 1.1 "Rajdhani", "Segoe UI", sans-serif;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background 0.2s,
+    opacity 0.2s;
+
+  &:hover:not(:disabled) {
+    background: rgba(30, 70, 110, 0.9);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
