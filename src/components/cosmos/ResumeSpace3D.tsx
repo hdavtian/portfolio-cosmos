@@ -2205,6 +2205,7 @@ export default function ResumeSpace3D({
   );
 
   const {
+    phaseRef: orbitPhaseRef,
     enterOrbit,
     exitOrbit,
     updateOrbit,
@@ -6863,7 +6864,12 @@ export default function ResumeSpace3D({
         setCockpitScenery(true);
         const moon = orbitMoonMeshRef.current;
         const instruction = orbitInstruction as OrbitCameraInstruction | null;
-        if (instruction && moon && performance.now() - orbitInstructionAt < 100) {
+        // Leaving orbit counts as orbiting to the scene, but the ship is
+        // pulling away: the pilot faces the way it's moving, not back at the
+        // moon along the old orbit.
+        const settledInOrbit =
+          instruction && moon && orbitPhaseRef.current !== "exiting" && performance.now() - orbitInstructionAt < 100;
+        if (settledInOrbit && instruction && moon) {
           // The pilot's seat in orbit: forward along the orbit, looking down
           // at the moon's horizon.
           moon.getWorldPosition(moonPosition);
