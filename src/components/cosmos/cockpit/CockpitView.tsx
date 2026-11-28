@@ -154,6 +154,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
   const [moveMs, setMoveMs] = useState(PAN_MS);
   const [screenOn, setScreenOn] = useState(false);
   const [near, setNear] = useState<"left" | "right" | null>(null);
+  // A side pressed from the keyboard, lit for a moment before we move.
+  const [pressed, setPressed] = useState<"left" | "right" | null>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [program, setProgram] = useState<Program | null>(null);
   const [glitch, setGlitch] = useState<Glitch | null>(null);
@@ -259,20 +261,30 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
   }, [go, moving, view]);
 
   // Where each side of the window takes us from here, and its name. From the
-  // monitor, both sides back out to the wall it's on.
-  const turns: Partial<Record<"left" | "right", { to: View; label: string }>> =
+  // monitor, both sides back out to the wall it's on. The way back to the
+  // windshield shows just its arrow (`quiet`): you can see where it goes.
+  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean }>> =
     view === "front"
       ? { left: { to: "left", label: "Ship's computer" }, right: { to: "right", label: "Systems" } }
       : view === "left"
-        ? { right: { to: "front", label: "Windshield" } }
+        ? { right: { to: "front", label: "Windshield", quiet: true } }
         : view === "right"
-          ? { left: { to: "front", label: "Windshield" } }
+          ? { left: { to: "front", label: "Windshield", quiet: true } }
           : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
     if (!target || moving) return;
     if (view === "monitor") leaveComputer();
     else go(target.to, PAN_MS);
+  };
+  /** From the keyboard: light the side's zone for a moment, then go. */
+  const pressSide = (side: "left" | "right") => {
+    if (!turns[side] || moving || pressed) return;
+    setPressed(side);
+    later(240, () => {
+      setPressed(null);
+      turn(side);
+    });
   };
 
   // The painting drifts against the mouse (CSS variables, so drifting doesn't
@@ -296,16 +308,14 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
         else if (view !== "front") go("front", PAN_MS);
         else onLeave();
       } else if (event.key === "ArrowLeft") {
-        if (view === "front") go("left", PAN_MS);
-        else if (view === "right") go("front", PAN_MS);
+        pressSide("left");
       } else if (event.key === "ArrowRight") {
-        if (view === "front") go("right", PAN_MS);
-        else if (view === "left") go("front", PAN_MS);
+        pressSide("right");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go, leaveComputer, moving, onLeave, stage, view]);
+  });
 
   const at = placement(view, size.w, size.h);
   const lockedTerms = lockedTech !== null && techEntries[lockedTech] ? techEntries[lockedTech].highlightMatches : [];
@@ -420,16 +430,16 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
           <button
             key={side}
             type="button"
-            className={`cockpit-turn cockpit-turn--${side}${near === side ? " is-near" : ""}`}
+            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}`}
             aria-label={turns[side]!.label}
             title={turns[side]!.label}
             onClick={() => turn(side)}
           >
             <span className="cockpit-turn__sign">
-              {/* Just the arrow: where it goes is plain from the view. */}
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={side === "left" ? "M15 4l-8 8 8 8" : "M9 4l8 8-8 8"} />
               </svg>
+              {!turns[side]!.quiet && <span>{turns[side]!.label}</span>}
             </span>
           </button>
         ) : null,
