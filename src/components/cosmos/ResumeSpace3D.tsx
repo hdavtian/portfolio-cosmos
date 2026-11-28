@@ -16565,6 +16565,12 @@ export default function ResumeSpace3D({
             moonMesh,
             canvas,
             surfaceColor,
+            // The nav names a moon target by its job slug while flying
+            // ("earthlink") and by its moon id elsewhere ("moon-earthlink").
+            (camera) =>
+              camera === sceneRef.current.camera &&
+              (currentNavigationTargetRef.current === job.slug ||
+                currentNavigationTargetRef.current === moonMesh.userData.moonId),
             rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8,
           );
         });

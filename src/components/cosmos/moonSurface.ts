@@ -17,7 +17,15 @@ const BELT_BOTTOM = Math.round(HEIGHT * 0.68);
 const BELT_HEIGHT = BELT_BOTTOM - BELT_TOP;
 const STREET = 6;
 const MAX_IMAGES = 8;
-const REVEAL_MS = 3200;
+const REVEAL_MS = 3000;
+// The scan starts as the moon grows to this share of the view's height on
+// approach. The last stretch is quick (a tenth of the view to half of it in
+// about a second), so it starts early enough to play across the whole moon.
+const REVEAL_AT_VIEW_SHARE = 0.12;
+// How much the screens are dimmed, and how strongly the planet's relief is
+// printed into them, so pages read as terrain rather than paper.
+const BELT_DIM = 0.18;
+const BELT_RELIEF = 0.38;
 
 export interface MoonSurfaceSource {
   company: string;
@@ -163,6 +171,20 @@ export async function composeMoonSurface(source: MoonSurfaceSource): Promise<HTM
     drawMadeUpScreen(ctx, WIDTH / 2, screenWidth, source);
   }
 
+  // Dim the belt and print the planet's relief into it.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, BELT_TOP - STREET, WIDTH, BELT_HEIGHT + STREET * 2);
+  ctx.clip();
+  ctx.fillStyle = `rgba(7, 9, 13, ${BELT_DIM})`;
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  if (terrain) {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.globalAlpha = BELT_RELIEF;
+    ctx.drawImage(terrain, 0, 0, WIDTH, HEIGHT);
+  }
+  ctx.restore();
+
   // Shorelines: the belt fades into the polar color instead of a hard edge.
   for (const [from, to] of [
     [BELT_TOP - 40, BELT_TOP + 26],
@@ -190,7 +212,18 @@ export async function composeMoonSurface(source: MoonSurfaceSource): Promise<HTM
  * Gives the moon's material the composed surface, hidden until reveal():
  * a scan line in the company color sweeps from the north pole down.
  */
-export function attachMoonSurface(mesh: THREE.Mesh, canvas: HTMLCanvasElement, color: string, maxAnisotropy = 8): MoonSurfaceController {
+export function attachMoonSurface(
+  mesh: THREE.Mesh,
+  canvas: HTMLCanvasElement,
+  color: string,
+  /**
+   * Whether this camera may start the scan: the visitor's own view while
+   * flying to this moon. Moons passed on the way, and the target preview
+   * inset's camera, don't scan.
+   */
+  canScan: (camera: THREE.Camera) => boolean,
+  maxAnisotropy = 8,
+): MoonSurfaceController {
   const material = mesh.material as THREE.MeshStandardMaterial;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -198,7 +231,7 @@ export function attachMoonSurface(mesh: THREE.Mesh, canvas: HTMLCanvasElement, c
   const uniforms = {
     uSkin: { value: texture },
     uReveal: { value: 0 },
-    uScanColor: { value: new THREE.Color(color).multiplyScalar(2.2) },
+    uScanColor: { value: new THREE.Color(color).multiplyScalar(1.7) },
   };
 
   material.onBeforeCompile = (shader) => {
@@ -225,32 +258,61 @@ export function attachMoonSurface(mesh: THREE.Mesh, canvas: HTMLCanvasElement, c
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
         float scanLive = step(0.0001, uReveal) * step(uReveal, 0.9999);
-        totalEmissiveRadiance += uScanColor * scanLive * (exp(-pow(scanOffset / 0.006, 2.0)) + 0.25 * exp(-pow(scanOffset / 0.03, 2.0)) * step(scanOffset, 0.0));`,
+        // A bright core, a softer halo, and a fading wash over what was just revealed.
+        totalEmissiveRadiance += uScanColor * scanLive * (
+          1.3 * exp(-pow(scanOffset / 0.009, 2.0)) +
+          0.4 * exp(-pow(scanOffset / 0.035, 2.0)) +
+          0.18 * exp(-scanOffset / 0.08) * step(0.0, scanOffset)
+        );`,
       );
   };
   material.customProgramCacheKey = () => "hd15-moon-surface";
   material.needsUpdate = true;
 
   let frame = 0;
-  return {
+  // Set at once: the moon can be drawn twice in a frame, before the first
+  // animation step has moved uReveal off zero.
+  let started = false;
+  const controller: MoonSurfaceController = {
     get revealed() {
       return uniforms.uReveal.value >= 1;
     },
     reveal() {
-      if (uniforms.uReveal.value > 0) return;
-      const started = performance.now();
+      if (started) return;
+      started = true;
+      const startedAt = performance.now();
       const step = () => {
-        const t = Math.min(1, (performance.now() - started) / REVEAL_MS);
-        // Ease in and out, so the line is slow over the poles and quick
-        // across the middle where the screens are.
-        uniforms.uReveal.value = t * t * (3 - 2 * t);
+        const t = Math.min(1, (performance.now() - startedAt) / REVEAL_MS);
+        // A steady sweep: easing in spent the first second over the pole,
+        // out of sight.
+        uniforms.uReveal.value = t;
         if (t < 1) frame = requestAnimationFrame(step);
       };
       frame = requestAnimationFrame(step);
     },
     dispose() {
       cancelAnimationFrame(frame);
+      mesh.onBeforeRender = previousOnBeforeRender;
       texture.dispose();
     },
   };
+
+  // Start the scan on approach: once the moon, seen by the camera drawing
+  // it, is tall enough on screen. Runs only while the moon is in view.
+  const previousOnBeforeRender = mesh.onBeforeRender;
+  const center = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  mesh.onBeforeRender = function (renderer, scene, camera, geometry, mat, group) {
+    previousOnBeforeRender.call(this, renderer, scene, camera, geometry, mat, group);
+    if (started || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera || !canScan(camera)) return;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    mesh.getWorldPosition(center);
+    mesh.getWorldScale(scale);
+    const radius = (geometry.boundingSphere?.radius ?? 1) * scale.x;
+    const distance = Math.max(radius * 1.001, center.distanceTo(camera.position));
+    const angular = 2 * Math.asin(radius / distance);
+    const fov = THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov);
+    if (angular >= fov * REVEAL_AT_VIEW_SHARE) controller.reveal();
+  };
+  return controller;
 }
