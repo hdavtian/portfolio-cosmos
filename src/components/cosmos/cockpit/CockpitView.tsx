@@ -5,6 +5,7 @@ import MoonOrbitHtmlNarrative from "../MoonOrbitHtmlNarrative";
 import MoonOrbitHtmlTechChips from "../MoonOrbitHtmlTechChips";
 import MoonOrbitHtmlPortfolio from "../MoonOrbitHtmlPortfolio";
 import TVStaticOverlay from "../TVStaticOverlay";
+import MatrixEffect from "../MatrixEffect";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
 
@@ -23,6 +24,8 @@ import "./CockpitView.scss";
 export type CockpitStage = "approach" | "inside" | "leaving";
 type View = "front" | "left" | "right" | "monitor";
 type Program = "portfolio" | "narrative" | "tech";
+// The screen's glitches between programs: the details view's own effects.
+type Glitch = "static" | "bars" | "rgb" | "matrix";
 
 const PANORAMA = "/textures/cockpit/falcon-panorama.webp";
 // The panorama's own size; everything on it is placed in these pixels.
@@ -82,6 +85,16 @@ const PROGRAM_TITLES: Record<Program, string> = {
   narrative: "MISSION BRIEF",
   tech: "TECH REGISTRY",
 };
+
+// Switching programs plays a short, random glitch: sometimes none at all,
+// otherwise one to three bursts of different effects with gaps between, the
+// new program cutting in partway through one of them.
+const GLITCH_NONE_CHANCE = 0.17;
+const GLITCH_KINDS: Glitch[] = ["static", "static", "bars", "rgb", "rgb", "matrix"];
+// Kept short: on a busy page (the universe renders behind the cockpit) the
+// timers run late, and bursts measured up to ~100 ms longer than set.
+const GLITCH_MAX_MS = 520;
+const between = (min: number, max: number) => min + Math.random() * (max - min);
 
 // How close to a side (share of the window's width) lights its turn control.
 const EDGE_ZONE = 0.14;
@@ -143,7 +156,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
   const [near, setNear] = useState<"left" | "right" | null>(null);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [program, setProgram] = useState<Program | null>(null);
-  const [staticOn, setStaticOn] = useState(false);
+  const [glitch, setGlitch] = useState<Glitch | null>(null);
+  const glitchTimers = useRef<number[]>([]);
   const [hoveredTech, setHoveredTech] = useState<number | null>(null);
   const [lockedTech, setLockedTech] = useState<number | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -152,7 +166,13 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
   const later = useCallback((ms: number, fn: () => void) => {
     timers.current.push(window.setTimeout(fn, ms));
   }, []);
-  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  useEffect(
+    () => () => {
+      timers.current.forEach((t) => window.clearTimeout(t));
+      glitchTimers.current.forEach((t) => window.clearTimeout(t));
+    },
+    [],
+  );
   useLayoutEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", onResize);
@@ -169,15 +189,39 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
     [hasPortfolio],
   );
 
-  /** Loads a program on the screen behind a burst of static. */
-  const run = useCallback(
-    (next: Program) => {
-      setStaticOn(true);
-      later(260, () => setProgram(next));
-      later(700, () => setStaticOn(false));
-    },
-    [later],
-  );
+  /**
+   * Loads a program on the screen through a random glitch: never the same
+   * twice, sometimes none. A new switch cancels one still playing.
+   */
+  const run = useCallback((next: Program) => {
+    glitchTimers.current.forEach((t) => window.clearTimeout(t));
+    glitchTimers.current = [];
+    const at = (ms: number, fn: () => void) => glitchTimers.current.push(window.setTimeout(fn, ms));
+    if (Math.random() < GLITCH_NONE_CHANCE) {
+      setGlitch(null);
+      setProgram(next);
+      return;
+    }
+    const bursts = 1 + Math.floor(Math.random() * 3);
+    const swapIn = Math.floor(Math.random() * bursts);
+    let t = 0;
+    let swapped = false;
+    for (let i = 0; i < bursts && t < GLITCH_MAX_MS; i += 1) {
+      const kind = GLITCH_KINDS[Math.floor(Math.random() * GLITCH_KINDS.length)];
+      const length = kind === "matrix" ? between(160, 320) : between(40, 150);
+      const start = t;
+      at(start, () => setGlitch(kind));
+      if (i === swapIn) {
+        swapped = true;
+        at(start + length * between(0.3, 0.7), () => setProgram(next));
+      }
+      t += length;
+      at(t, () => setGlitch(null));
+      t += between(30, 110);
+    }
+    // If the time ran out before the swap's turn, cut in at the end.
+    if (!swapped) at(t, () => setProgram(next));
+  }, []);
 
   /** Moves the camera over the panorama, then settles. */
   const go = useCallback(
@@ -329,7 +373,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
               ))}
               <span className="cockpit-screen__company">{content.title}</span>
             </nav>
-            <div className="cockpit-screen__body">
+            <div className={`cockpit-screen__body${glitch === "rgb" ? " cockpit-screen__body--rgb" : ""}`}>
               {program === "portfolio" && content.moonPortfolio && (
                 <MoonOrbitHtmlPortfolio portfolio={content.moonPortfolio} isExpanded={false} onToggleExpand={() => undefined} />
               )}
@@ -352,7 +396,14 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
                 />
               )}
             </div>
-            <TVStaticOverlay active={staticOn} className="cockpit-screen__static" intensity={1} tint="rgba(60, 200, 255, 0.1)" />
+            <MatrixEffect visible={glitch === "matrix"} color="#2a9968" className="cockpit-screen__matrix" />
+            <TVStaticOverlay
+              active={glitch === "static" || glitch === "bars"}
+              mode={glitch === "bars" ? "bars" : "static"}
+              className="cockpit-screen__static"
+              intensity={1}
+              tint="rgba(60, 200, 255, 0.1)"
+            />
           </div>
         )}
       </div>

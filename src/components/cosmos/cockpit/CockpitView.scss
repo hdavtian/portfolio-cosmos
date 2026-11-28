@@ -318,6 +318,31 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
+// The Matrix rain between programs: quick to show and quick to go, so a
+// short burst reads as a flicker.
+.cockpit-screen__matrix {
+  z-index: 5;
+  transition-duration: 0.12s;
+}
+
+// The RGB split: the screen's colors tear apart and jitter sideways.
+.cockpit-screen__body--rgb {
+  filter: drop-shadow(3px 0 rgba(255, 30, 80, 0.75)) drop-shadow(-3px 0 rgba(30, 200, 255, 0.75));
+  animation: cockpit-rgb-jitter 0.09s steps(2) infinite;
+}
+
+@keyframes cockpit-rgb-jitter {
+  0% {
+    transform: translate(-2px, 1px) skewX(-1deg);
+  }
+  50% {
+    transform: translate(3px, -1px) skewX(1.5deg);
+  }
+  100% {
+    transform: translate(-1px, 0);
+  }
+}
+
 // The overlay is a canvas, which doesn't stretch to its insets on its own.
 .cockpit-screen__static {
   position: absolute;
@@ -549,6 +574,7 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   .cockpit-radar,
   .cockpit-screen,
   .cockpit-turn svg,
+  .cockpit-screen__body--rgb,
   .cockpit--inside .cockpit-spot__label {
     animation: none !important;
   }
