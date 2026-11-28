@@ -3,7 +3,6 @@ import gsap from "gsap";
 import type { MutableRefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import ThreeGlobe from "three-globe";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { SpaceJob, SpaceTravelMessage as AboutPathTravelMessage } from "./spaceContent";
@@ -7124,6 +7123,16 @@ export default function ResumeSpace3D({
       else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null)
         enterCockpitRef.current?.("auto");
       if (open && isOrbiting()) hologramDroneRef.current?.setContentSuppressed(true);
+      // In orbit at a moon, the names of the bodies around it (an HTML layer
+      // over the 3D view) would show through the Death Star's card: hidden
+      // until the ship leaves orbit. The cockpit hides them itself.
+      const labelLayer = labelLayerRef.current;
+      if (!open && labelLayer) {
+        const phase = orbitPhaseRef.current;
+        const settled = phase === "hold" || phase === "entering" || phase === "orbiting";
+        const visibility = settled ? "hidden" : "";
+        if (labelLayer.style.visibility !== visibility) labelLayer.style.visibility = visibility;
+      }
     }, 250);
     return () => window.clearInterval(timer);
   });
@@ -17016,36 +17025,8 @@ export default function ResumeSpace3D({
         });
       }
 
-      const greyShades = [255, 220, 180, 140, 100, 60, 0];
-      const makeRingInterpolator = () => {
-        const v =
-          greyShades[Math.floor(Math.random() * greyShades.length)] ?? 200;
-        return (t: number) =>
-          `rgba(${v},${v},${v},${Math.sqrt(Math.max(0, 1 - t))})`;
-      };
-      const ringCount = 3 + Math.floor(Math.random() * 7);
-      const ringData = Array.from({ length: ringCount }, () => ({
-        lat: (Math.random() - 0.5) * 180,
-        lng: (Math.random() - 0.5) * 360,
-        maxR: Math.random() * 20 + 3,
-        propagationSpeed: (Math.random() - 0.5) * 20 + 1,
-        repeatPeriod: Math.random() * 2000 + 200,
-        colorInterpolator: makeRingInterpolator(),
-      }));
-      const moonRingsGlobe = new ThreeGlobe({
-        waitForGlobeReady: false,
-        animateIn: false,
-      })
-        .showGlobe(false)
-        .showAtmosphere(false)
-        .ringsData(ringData)
-        .ringColor((d: any) => d.colorInterpolator)
-        .ringMaxRadius("maxR")
-        .ringPropagationSpeed("propagationSpeed")
-        .ringRepeatPeriod("repeatPeriod");
-      const ringsScale = EXP_MOON_RADIUS / moonRingsGlobe.getGlobeRadius();
-      moonRingsGlobe.scale.setScalar(ringsScale);
-      moonMesh.add(moonRingsGlobe as unknown as THREE.Object3D);
+      // (The radiating ripple rings once added here with three-globe were
+      // removed: they added nothing to the moons.)
 
       experienceMoonMeshes.push(moonMesh);
 
