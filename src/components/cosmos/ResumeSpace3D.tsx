@@ -6833,6 +6833,17 @@ export default function ResumeSpace3D({
     const heading = camera.getWorldDirection(new THREE.Vector3());
     const motion = new THREE.Vector3();
     const target = new THREE.Vector3();
+    // Banking: the ship's own up, the heading a frame ago, and the bank
+    // angle, eased.
+    const shipQuaternion = new THREE.Quaternion();
+    const shipUp = new THREE.Vector3();
+    const lastHeading = heading.clone();
+    const turnAxis = new THREE.Vector3();
+    let bank = 0;
+    let lastFrameAt = performance.now();
+    // How far the cockpit leans per unit of turn rate (rad per rad/s), and at most.
+    const BANK_GAIN = 0.8;
+    const BANK_MAX = THREE.MathUtils.degToRad(26);
     // The horizon sits this far above the middle of the view, which puts it
     // across the lower part of the windshield, with space above it.
     const HORIZON_ABOVE_CENTER = THREE.MathUtils.degToRad(13);
@@ -6891,12 +6902,31 @@ export default function ResumeSpace3D({
           cam.up.lerp(up, 0.2).normalize();
         } else {
           // Traveling: the pilot looks the way the ship is moving.
+          const now = performance.now();
+          const dt = Math.min(0.1, Math.max(1e-3, (now - lastFrameAt) / 1000));
           motion.copy(shipPosition).sub(lastShipPosition);
           if (motion.lengthSq() > 1e-4) heading.lerp(motion.normalize(), 0.08).normalize();
+          // Up is the ship's own (its manual roll and any rolls it makes),
+          // kept square to the view.
+          ship.getWorldQuaternion(shipQuaternion);
+          shipUp.set(0, 1, 0).applyQuaternion(shipQuaternion);
+          shipUp.addScaledVector(heading, -shipUp.dot(heading));
+          if (shipUp.lengthSq() < 1e-6) shipUp.copy(worldUp);
+          shipUp.normalize();
+          // On autopilot the ship turns without rolling, so the cockpit leans
+          // into its turns itself: a coordinated-turn bank from the turn rate
+          // (turning left lowers the left side).
+          turnAxis.crossVectors(lastHeading, heading);
+          const turnRate = Math.atan2(turnAxis.dot(shipUp), lastHeading.dot(heading)) / dt;
+          const wantBank = THREE.MathUtils.clamp(-turnRate * BANK_GAIN, -BANK_MAX, BANK_MAX);
+          bank += (wantBank - bank) * (1 - Math.exp(-3 * dt));
+          shipUp.applyAxisAngle(heading, bank);
           cam.position.copy(shipPosition);
           target.copy(shipPosition).addScaledVector(heading, 100);
-          cam.up.lerp(worldUp, 0.05).normalize();
+          cam.up.lerp(shipUp, 0.3).normalize();
+          lastFrameAt = now;
         }
+        lastHeading.copy(heading);
       }
       cam.lookAt(target);
       lastShipPosition.copy(shipPosition);
