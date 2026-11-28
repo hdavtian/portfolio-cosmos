@@ -42,12 +42,15 @@ interface Rect {
 const MONITOR: Rect = { x: 228, y: 266, w: 201, h: 141 };
 const MONITOR_SCREEN: Rect = { x: 241, y: 277, w: 180, h: 125 };
 
-// Each view: the point of the panorama at the middle of the window, and how
-// much of the panorama's width shows (smaller is closer). The windshield
-// starts close, which keeps most of the floor out of view; the walls are a
-// little wider. The monitor view instead fills 90% of the window with it.
-const VIEWS: Record<Exclude<View, "monitor">, { cx: number; cy: number; share: number }> = {
-  front: { cx: 0.5, cy: 0.38, share: 0.55 },
+// The windshield view is framed by what it shows: exactly the arch, so the
+// instrument walls stay out of sight and turning to them is a surprise, down
+// to the console under the glass and the tops of the chairs. On a wide window
+// a sliver of the arch's top goes instead of the chairs.
+const FRONT: { x0: number; x1: number; top: number; bottom: number } = { x0: 650, x1: 1520, top: 36, bottom: 470 };
+// The walls: the point of the panorama at the middle of the window, and how
+// much of the panorama's width shows. The monitor view instead fills 90% of
+// the window with it.
+const VIEWS: Record<"left" | "right", { cx: number; cy: number; share: number }> = {
   left: { cx: 0.165, cy: 0.46, share: 0.6 },
   right: { cx: 0.835, cy: 0.46, share: 0.6 },
 };
@@ -92,6 +95,16 @@ function placement(view: View, vw: number, vh: number) {
     const cx = MONITOR.x + MONITOR.w / 2;
     const cy = MONITOR.y + MONITOR.h / 2;
     return { k, tx: vw / 2 - cx * k, ty: vh / 2 - cy * k };
+  }
+  if (view === "front") {
+    // Wide enough for the arch alone, with room to drift; tall enough to
+    // cover the window whatever its shape.
+    const k = Math.max((vw + DRIFT_ROOM * 2) / (FRONT.x1 - FRONT.x0), (vh + DRIFT_ROOM * 2) / PANO_H);
+    const visible = vh / k;
+    const middle = (FRONT.top + FRONT.bottom) / 2;
+    const cy = visible >= FRONT.bottom - FRONT.top ? middle : FRONT.bottom - visible / 2;
+    const ty = Math.min(-DRIFT_ROOM, Math.max(vh - PANO_H * k + DRIFT_ROOM, vh / 2 - cy * k));
+    return { k, tx: vw / 2 - ((FRONT.x0 + FRONT.x1) / 2) * k, ty };
   }
   const { cx, cy, share } = VIEWS[view];
   // Close enough to show `share` of the width, and always tall enough to
