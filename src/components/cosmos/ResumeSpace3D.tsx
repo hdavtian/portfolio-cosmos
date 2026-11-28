@@ -6586,6 +6586,7 @@ export default function ResumeSpace3D({
   });
 
   const {
+    navigationSystemRef,
     currentNavigationTarget,
     navigationDistance,
     navigationETA,
@@ -16561,18 +16562,16 @@ export default function ResumeSpace3D({
           color: surfaceColor,
           terrainUrl: baseTextureUrl,
         }).then((canvas) => {
-          moonMesh.userData.moonSurface = attachMoonSurface(
-            moonMesh,
-            canvas,
-            surfaceColor,
+          moonMesh.userData.moonSurface = attachMoonSurface(moonMesh, canvas, surfaceColor, {
+            isMainCamera: (camera) => camera === sceneRef.current.camera,
             // The nav names a moon target by its job slug while flying
             // ("earthlink") and by its moon id elsewhere ("moon-earthlink").
-            (camera) =>
-              camera === sceneRef.current.camera &&
-              (currentNavigationTargetRef.current === job.slug ||
-                currentNavigationTargetRef.current === moonMesh.userData.moonId),
-            rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8,
-          );
+            isTarget: () =>
+              currentNavigationTargetRef.current === job.slug ||
+              currentNavigationTargetRef.current === moonMesh.userData.moonId,
+            setApproachSpeed: (scale) => navigationSystemRef.current?.setSpeedScale(scale),
+            maxAnisotropy: rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8,
+          });
         });
       }
 

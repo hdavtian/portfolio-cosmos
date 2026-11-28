@@ -3,9 +3,11 @@ import * as THREE from "three";
 /**
  * A job moon's own surface (HD-15): the company's screens laid out as a belt
  * of "city" round the equator, the poles in its color, and the stock planet
- * map kept only as relief. Until the visitor arrives the moon shows its plain
- * planet; arriving runs a scan line from pole to pole that reveals the
- * company underneath, and the moon stays revealed afterwards.
+ * map kept only as relief. Until the visitor first flies to it the moon shows
+ * its plain planet. On that approach the ship brakes to a drift with the whole
+ * moon in view, a scan line runs from pole to pole revealing the company
+ * underneath, then the ship picks up speed into orbit. The moon stays
+ * revealed afterwards, so later visits fly straight in.
  */
 
 const WIDTH = 2048;
@@ -17,11 +19,19 @@ const BELT_BOTTOM = Math.round(HEIGHT * 0.68);
 const BELT_HEIGHT = BELT_BOTTOM - BELT_TOP;
 const STREET = 6;
 const MAX_IMAGES = 8;
-const REVEAL_MS = 3000;
-// The scan starts as the moon grows to this share of the view's height on
-// approach. The last stretch is quick (a tenth of the view to half of it in
-// about a second), so it starts early enough to play across the whole moon.
-const REVEAL_AT_VIEW_SHARE = 0.12;
+// The reveal on approach, in ms from the moment the moon reaches
+// BRAKE_AT_VIEW_SHARE of the view's height: brake to a drift, scan while
+// drifting, then pick up speed again, each eased like the About ride's
+// slow-downs rather than a hard stop.
+const BRAKE_AT_VIEW_SHARE = 0.16;
+const BRAKE_MS = 1200;
+const DRIFT_SPEED = 0.05;
+const SCAN_FROM_MS = 800;
+const SCAN_MS = 3500;
+const RESUME_FROM_MS = SCAN_FROM_MS + SCAN_MS + 300;
+const RESUME_MS = 1200;
+// A scan that runs without the approach (arriving some other way).
+const QUICK_SCAN_MS = 3000;
 // How much the screens are dimmed, and how strongly the planet's relief is
 // printed into them, so pages read as terrain rather than paper.
 const BELT_DIM = 0.18;
@@ -37,8 +47,18 @@ export interface MoonSurfaceSource {
   terrainUrl: string;
 }
 
+export interface MoonSurfaceOptions {
+  /** The visitor's own view (the target preview inset's camera doesn't count). */
+  isMainCamera(camera: THREE.Camera): boolean;
+  /** Whether the ship is flying to this moon; moons passed on the way don't reveal. */
+  isTarget(): boolean;
+  /** Scales the autopilot's speed, 0..1, for the brake and the pick-up. */
+  setApproachSpeed?(scale: number): void;
+  maxAnisotropy?: number;
+}
+
 export interface MoonSurfaceController {
-  /** Runs the scan from pole to pole (no-op once revealed). */
+  /** Runs the scan from pole to pole, without braking (no-op once started). */
   reveal(): void;
   readonly revealed: boolean;
   dispose(): void;
@@ -216,18 +236,12 @@ export function attachMoonSurface(
   mesh: THREE.Mesh,
   canvas: HTMLCanvasElement,
   color: string,
-  /**
-   * Whether this camera may start the scan: the visitor's own view while
-   * flying to this moon. Moons passed on the way, and the target preview
-   * inset's camera, don't scan.
-   */
-  canScan: (camera: THREE.Camera) => boolean,
-  maxAnisotropy = 8,
+  options: MoonSurfaceOptions,
 ): MoonSurfaceController {
   const material = mesh.material as THREE.MeshStandardMaterial;
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = maxAnisotropy;
+  texture.anisotropy = options.maxAnisotropy ?? 8;
   const uniforms = {
     uSkin: { value: texture },
     uReveal: { value: 0 },
@@ -269,26 +283,52 @@ export function attachMoonSurface(
   material.customProgramCacheKey = () => "hd15-moon-surface";
   material.needsUpdate = true;
 
+  const ease = (t: number) => {
+    const x = Math.min(1, Math.max(0, t));
+    return x * x * (3 - 2 * x);
+  };
+  const setSpeed = (scale: number) => options.setApproachSpeed?.(scale);
+
   let frame = 0;
   // Set at once: the moon can be drawn twice in a frame, before the first
-  // animation step has moved uReveal off zero.
+  // animation step has run.
   let started = false;
+
+  /** The scan alone, or (with braking) the whole approach sequence. */
+  const run = (braking: boolean) => {
+    if (started) return;
+    started = true;
+    const startedAt = performance.now();
+    let speedHeld = braking;
+    const step = () => {
+      const ms = performance.now() - startedAt;
+      // Retargeting mid-way hands the speed straight back.
+      if (speedHeld && !options.isTarget()) {
+        speedHeld = false;
+        setSpeed(1);
+      }
+      if (speedHeld) {
+        if (ms < RESUME_FROM_MS) setSpeed(1 + (DRIFT_SPEED - 1) * ease(ms / BRAKE_MS));
+        else {
+          const back = ease((ms - RESUME_FROM_MS) / RESUME_MS);
+          setSpeed(DRIFT_SPEED + (1 - DRIFT_SPEED) * back);
+          if (back >= 1) speedHeld = false;
+        }
+      }
+      uniforms.uReveal.value = braking
+        ? Math.min(1, Math.max(0, (ms - SCAN_FROM_MS) / SCAN_MS))
+        : Math.min(1, ms / QUICK_SCAN_MS);
+      if (speedHeld || uniforms.uReveal.value < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+  };
+
   const controller: MoonSurfaceController = {
     get revealed() {
       return uniforms.uReveal.value >= 1;
     },
     reveal() {
-      if (started) return;
-      started = true;
-      const startedAt = performance.now();
-      const step = () => {
-        const t = Math.min(1, (performance.now() - startedAt) / REVEAL_MS);
-        // A steady sweep: easing in spent the first second over the pole,
-        // out of sight.
-        uniforms.uReveal.value = t;
-        if (t < 1) frame = requestAnimationFrame(step);
-      };
-      frame = requestAnimationFrame(step);
+      run(false);
     },
     dispose() {
       cancelAnimationFrame(frame);
@@ -297,14 +337,15 @@ export function attachMoonSurface(
     },
   };
 
-  // Start the scan on approach: once the moon, seen by the camera drawing
-  // it, is tall enough on screen. Runs only while the moon is in view.
+  // Start the approach sequence once the moon, seen by the visitor's view
+  // while flying to it, is tall enough on screen.
   const previousOnBeforeRender = mesh.onBeforeRender;
   const center = new THREE.Vector3();
   const scale = new THREE.Vector3();
   mesh.onBeforeRender = function (renderer, scene, camera, geometry, mat, group) {
     previousOnBeforeRender.call(this, renderer, scene, camera, geometry, mat, group);
-    if (started || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera || !canScan(camera)) return;
+    if (started || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return;
+    if (!options.isMainCamera(camera) || !options.isTarget()) return;
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     mesh.getWorldPosition(center);
     mesh.getWorldScale(scale);
@@ -312,7 +353,7 @@ export function attachMoonSurface(
     const distance = Math.max(radius * 1.001, center.distanceTo(camera.position));
     const angular = 2 * Math.asin(radius / distance);
     const fov = THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov);
-    if (angular >= fov * REVEAL_AT_VIEW_SHARE) controller.reveal();
+    if (angular >= fov * BRAKE_AT_VIEW_SHARE) run(true);
   };
   return controller;
 }

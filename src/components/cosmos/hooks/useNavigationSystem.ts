@@ -2780,6 +2780,8 @@ export const useNavigationSystem = (deps: {
   }, [resetNavigationPhase]);
 
   return {
+    // HD-15: the moon reveal slows the autopilot for its scan.
+    navigationSystemRef,
     currentNavigationTarget,
     navigationDistance,
     navigationETA,
