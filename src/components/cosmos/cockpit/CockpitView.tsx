@@ -162,6 +162,8 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [program, setProgram] = useState<Program | null>(null);
   const [glitch, setGlitch] = useState<Glitch | null>(null);
+  // The gallery's maximize button: the screen fills the window.
+  const [maximized, setMaximized] = useState(false);
   const glitchTimers = useRef<number[]>([]);
   const [hoveredTech, setHoveredTech] = useState<number | null>(null);
   const [lockedTech, setLockedTech] = useState<number | null>(null);
@@ -264,6 +266,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   /** Out of the monitor, back to the left wall. */
   const leaveComputer = useCallback(() => {
     if (moving || view !== "monitor") return;
+    setMaximized(false);
     setScreenOn(false);
     setProgram(null);
     go("left", ZOOM_MS);
@@ -315,6 +318,10 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (stage !== "inside" || moving) return;
+      if (maximized) {
+        if (event.key === "Escape") setMaximized(false);
+        return;
+      }
       if (event.key === "Escape") {
         if (view === "monitor") leaveComputer();
         else if (view !== "front") go("front", PAN_MS);
@@ -338,7 +345,7 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
   return createPortal(
     <div
       ref={rootRef}
-      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}`}
+      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}`}
       role="dialog"
       aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
@@ -388,11 +395,23 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
         {view === "monitor" && screenOn && (
           <div
             className={`cockpit-screen${screenOn ? " cockpit-screen--on" : ""}${program ? " cockpit-screen--running" : ""}`}
-            style={onScreen(MONITOR_SCREEN, at)}
+            style={
+              maximized
+                ? { left: 12, top: 12, width: "calc(100% - 24px)", height: "calc(100% - 24px)" }
+                : onScreen(MONITOR_SCREEN, at)
+            }
           >
             <nav className="cockpit-screen__tabs" aria-label="Programs">
               {programs.map((key) => (
-                <button key={key} type="button" className={program === key ? "is-active" : ""} onClick={() => run(key)}>
+                <button
+                  key={key}
+                  type="button"
+                  className={program === key ? "is-active" : ""}
+                  onClick={() => {
+                    if (key !== "portfolio") setMaximized(false);
+                    run(key);
+                  }}
+                >
                   {PROGRAM_TITLES[key]}
                 </button>
               ))}
@@ -403,7 +422,11 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave, n
                 <p className="cockpit-screen__empty">No transmissions. Fly to a job&apos;s moon to read its records here.</p>
               )}
               {program === "portfolio" && content?.moonPortfolio && (
-                <MoonOrbitHtmlPortfolio portfolio={content.moonPortfolio} isExpanded={false} onToggleExpand={() => undefined} />
+                <MoonOrbitHtmlPortfolio
+                  portfolio={content.moonPortfolio}
+                  isExpanded={maximized}
+                  onToggleExpand={() => setMaximized((current) => !current)}
+                />
               )}
               {program === "narrative" && (
                 <MoonOrbitHtmlNarrative

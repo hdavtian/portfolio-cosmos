@@ -6848,6 +6848,30 @@ export default function ResumeSpace3D({
     if (spaceshipRef.current) spaceshipRef.current.visible = !inside;
     if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = !inside;
     if (labelLayerRef.current) labelLayerRef.current.style.visibility = inside ? "hidden" : "";
+    if (inside) hideCockpitOrbitLines();
+    else restoreCockpitOrbitLines();
+  };
+  // The orbit lines are a map overlay, not something seen from a cockpit:
+  // hidden while inside, each back to its own visibility on leaving (they
+  // may have been switched off already).
+  const cockpitOrbitLinesRef = useRef<Map<THREE.Object3D, boolean> | null>(null);
+  const hideCockpitOrbitLines = () => {
+    if (!cockpitOrbitLinesRef.current) {
+      const lines = new Map<THREE.Object3D, boolean>();
+      sceneRef.current.scene?.traverse((object) => {
+        if (object.userData?.isOrbitLine) lines.set(object, object.visible);
+      });
+      cockpitOrbitLinesRef.current = lines;
+    }
+    cockpitOrbitLinesRef.current.forEach((_, line) => {
+      line.visible = false;
+    });
+  };
+  const restoreCockpitOrbitLines = () => {
+    cockpitOrbitLinesRef.current?.forEach((wasVisible, line) => {
+      line.visible = wasVisible;
+    });
+    cockpitOrbitLinesRef.current = null;
   };
   enterCockpitRef.current = (source = "details") => {
     // "See details" opens it only on the trial moons (the others keep the
@@ -7021,6 +7045,7 @@ export default function ResumeSpace3D({
       if (controls && !controls.enabled) controls.enabled = true;
       if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = true;
       if (labelLayerRef.current) labelLayerRef.current.style.visibility = "";
+      restoreCockpitOrbitLines();
       cockpitLater(650, () => {
         cockpitStageRef.current = "gone";
         setCockpitStage("gone");

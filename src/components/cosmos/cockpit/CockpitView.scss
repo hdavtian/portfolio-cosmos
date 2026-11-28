@@ -9,7 +9,10 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   // Above the universe's own controls (memories bar, console button), which
   // would otherwise float over the cockpit.
   z-index: 100000;
-  overflow: hidden;
+  // Clip, not hidden: the panorama is far wider than the window, and with
+  // overflow hidden the browser still scrolled the cockpit sideways to bring
+  // a focused control into view (the gallery's maximize button did).
+  overflow: clip;
   color: #d8f4ff;
   font-family: $hud;
 }
@@ -627,4 +630,29 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   width: max(14vw, 270px);
   place-items: center end;
   padding-right: 10px;
+}
+
+// The gallery maximized: the screen grows from the monitor to fill the
+// window; the side arrows and the top bar step aside until it shrinks back.
+.cockpit-screen {
+  transition:
+    left 0.35s ease,
+    top 0.35s ease,
+    width 0.35s ease,
+    height 0.35s ease,
+    background 0.4s,
+    box-shadow 0.4s;
+}
+
+.cockpit--maximized {
+  .cockpit-turn,
+  .cockpit-vignette,
+  .cockpit-bar {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .cockpit-screen {
+    z-index: 3;
+    border-radius: 8px;
+  }
 }

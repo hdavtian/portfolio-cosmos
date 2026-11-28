@@ -15,6 +15,12 @@ export type OrbitItem = {
 
 export type OrbitAnchor = { anchor: THREE.Object3D; parent: THREE.Object3D };
 
+// Moons turn on their axes slowly and by the clock, not by the frame (which
+// spun them twice as fast or more on 120/144 Hz screens): at the default spin
+// setting (0.1), one full turn in about six minutes. The setting scales it.
+const MOON_SPIN_RAD_PER_SEC_AT_DEFAULT = (Math.PI * 2) / 360;
+let lastSpinAt = 0;
+
 export const updateOrbit = (params: {
   items: OrbitItem[];
   orbitAnchors: OrbitAnchor[];
@@ -26,6 +32,10 @@ export const updateOrbit = (params: {
   focusedMoon: THREE.Mesh | null;
 }) => {
   const { items, orbitAnchors, options, focusedMoon } = params;
+  const now = performance.now();
+  // Seconds since the last update, capped so a paused tab doesn't jump.
+  const spinDt = lastSpinAt ? Math.min(0.1, Math.max(0, (now - lastSpinAt) / 1000)) : 0;
+  lastSpinAt = now;
 
   // Orbit logic (separate speeds for main planets vs. moons)
   const planetSpeedMultiplier = Math.max(
@@ -75,7 +85,9 @@ export const updateOrbit = (params: {
         ? options.spaceMoonSpinSpeed
         : 0.1;
 
-    const baseSpin = isMoonBody ? 0.02 * moonSpinMultiplier : 0.008; // moons use multiplier
+    const baseSpin = isMoonBody
+      ? MOON_SPIN_RAD_PER_SEC_AT_DEFAULT * (moonSpinMultiplier / 0.1) * spinDt
+      : 0.008; // planets: per frame, as before
 
     // For planets that have moons as children, only apply rotation if moon orbit speed > 0
     // Otherwise the planet rotation causes moons to orbit even when speed is 0
