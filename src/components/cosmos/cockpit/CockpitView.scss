@@ -25,14 +25,25 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   transform: translate(-50%, -50%);
 }
 
+// The painting drifts a little against the mouse, like the morning room;
+// oversized so its edges never show. The space outside the glass stays put,
+// which gives the cockpit depth.
+.cockpit-drift {
+  position: absolute;
+  inset: -2.5%;
+  transform: translate(calc(var(--mx, 0) * -18px), calc(var(--my, 0) * -10px));
+  transition: transform 1s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
 .cockpit-shot {
   position: absolute;
   inset: 0;
   opacity: 0;
   pointer-events: none;
+  // Turning between the windshield and the side wall: the morning room's pace.
   transition:
-    opacity 0.55s ease,
-    transform 0.95s $ease;
+    opacity 0.9s ease,
+    transform 1.25s $ease;
 
   img {
     display: block;
@@ -48,12 +59,19 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     opacity: 1;
     pointer-events: auto;
   }
-  // Moving deeper: each shot zooms toward the next while the next fades in.
-  &--front.is-zoomed {
-    transform: scale(1.45);
+  // Turning: the view we leave slides away as the other slides in.
+  &.is-right {
+    transform: translateX(26%);
   }
-  &--side:not(.is-visible) {
-    transform: scale(1.12);
+  &.is-left {
+    transform: translateX(-26%);
+  }
+  // The side wall zooms into its monitor as the console fades in.
+  &--side.is-zoomed,
+  &--console {
+    transition:
+      opacity 0.55s ease,
+      transform 0.95s $ease;
   }
   &--side.is-zoomed {
     transform: scale(2.6);
@@ -63,8 +81,104 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
-.cockpit--moving .cockpit-shot {
+.cockpit--moving .cockpit-shot,
+.cockpit--moving .cockpit-turn {
   pointer-events: none;
+}
+
+// ---- turning: controls at the sides, lit as the mouse nears them ----
+.cockpit-turn {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 16px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 14px;
+  background: rgba(3, 12, 20, 0.5);
+  color: #bfefff;
+  font: 700 13px $hud;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  opacity: 0.35;
+  transform: translateY(-50%);
+  backdrop-filter: blur(4px);
+  transition:
+    opacity 0.35s,
+    transform 0.35s,
+    background 0.35s,
+    box-shadow 0.35s;
+
+  svg {
+    width: 30px;
+    height: 30px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+  span {
+    max-width: 7.5em;
+    line-height: 1.2;
+    text-align: center;
+  }
+
+  // A soft wash of light along the edge we'd turn toward.
+  &::before {
+    content: "";
+    position: absolute;
+    top: -60vh;
+    bottom: -60vh;
+    width: 20vw;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.45s;
+  }
+  &--left {
+    left: 16px;
+    &::before {
+      left: -16px;
+      background: linear-gradient(90deg, rgba(90, 210, 255, 0.2), rgba(90, 210, 255, 0));
+    }
+  }
+  &--right {
+    right: 16px;
+    &::before {
+      right: -16px;
+      background: linear-gradient(270deg, rgba(90, 210, 255, 0.2), rgba(90, 210, 255, 0));
+    }
+  }
+
+  &.is-near,
+  &:hover,
+  &:focus-visible {
+    opacity: 1;
+    outline: none;
+    background: rgba(3, 12, 20, 0.82);
+    box-shadow: 0 0 26px rgba(90, 210, 255, 0.45);
+    &::before {
+      opacity: 1;
+    }
+  }
+  &--left.is-near svg {
+    animation: cockpit-nudge-left 1.2s ease-in-out infinite;
+  }
+  &--right.is-near svg {
+    animation: cockpit-nudge-right 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes cockpit-nudge-left {
+  50% {
+    transform: translateX(-5px);
+  }
+}
+@keyframes cockpit-nudge-right {
+  50% {
+    transform: translateX(5px);
+  }
 }
 
 // ---- hotspots: invisible areas that glow and name themselves on hover ----
@@ -364,6 +478,7 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 .cockpit--approach {
   .cockpit-stage,
   .cockpit-vignette,
+  .cockpit-turn,
   .cockpit-bar {
     opacity: 0;
   }
@@ -392,6 +507,7 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 .cockpit--leaving.cockpit--gone {
   .cockpit-stage,
   .cockpit-vignette,
+  .cockpit-turn,
   .cockpit-bar {
     opacity: 0;
   }
@@ -408,7 +524,11 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
   .cockpit-light,
   .cockpit-screen__prompt,
+  .cockpit-turn svg,
   .cockpit--inside .cockpit-spot__label {
-    animation: none;
+    animation: none !important;
+  }
+  .cockpit-drift {
+    transform: none;
   }
 }
