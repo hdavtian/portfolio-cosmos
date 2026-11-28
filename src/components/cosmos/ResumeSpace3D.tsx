@@ -21717,7 +21717,12 @@ export default function ResumeSpace3D({
           transition: "opacity 1.5s ease-in-out, visibility 0s linear 0s",
         }}
       >
-        <div style={{ width: "100%", height: "100%", position: "relative" }}>
+        <div
+          style={{ width: "100%", height: "100%", position: "relative" }}
+          // HD-16: the cockpit's glass is see-through, so the universe's own
+          // controls would show through it; they hide while it's open.
+          className={cockpitStage && cockpitStage !== "gone" ? "cosmos-ui--cockpit" : undefined}
+        >
           {cosmosIntroOverlayOpacity > 0.001 && (
             <div
               style={{
@@ -21731,7 +21736,7 @@ export default function ResumeSpace3D({
           )}
           <div
             ref={mountRef}
-            className="width-full height-full"
+            className="width-full height-full cosmos-mount"
             style={{
               width: "100%",
               height: "100%",
