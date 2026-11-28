@@ -421,13 +421,15 @@ const CockpitView: React.FC<Props> = ({ content, stage, gone = false, onLeave })
             key={side}
             type="button"
             className={`cockpit-turn cockpit-turn--${side}${near === side ? " is-near" : ""}`}
+            aria-label={turns[side]!.label}
+            title={turns[side]!.label}
             onClick={() => turn(side)}
           >
             <span className="cockpit-turn__sign">
+              {/* Just the arrow: where it goes is plain from the view. */}
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d={side === "left" ? "M15 4l-8 8 8 8" : "M9 4l8 8-8 8"} />
               </svg>
-              <span>{turns[side]!.label}</span>
             </span>
           </button>
         ) : null,

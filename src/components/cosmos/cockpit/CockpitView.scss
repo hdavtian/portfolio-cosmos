@@ -402,8 +402,7 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 .cockpit-turn__sign {
   display: grid;
   justify-items: center;
-  gap: 6px;
-  padding: 16px 12px;
+  padding: 14px 10px;
   border: 1px solid rgba(90, 210, 255, 0.3);
   border-radius: 14px;
   background: rgba(3, 12, 20, 0.5);
@@ -421,11 +420,6 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     fill: none;
     stroke: currentColor;
     stroke-width: 1.6;
-  }
-  > span {
-    max-width: 7.5em;
-    line-height: 1.2;
-    text-align: center;
   }
 
   .cockpit-turn.is-near &,
