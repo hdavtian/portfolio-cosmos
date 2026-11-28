@@ -171,6 +171,8 @@ import {
 import MoonOrbitHtmlLayout from "./MoonOrbitHtmlLayout";
 import { buildMoonPortfolioPayload } from "./moonPortfolioSelector";
 import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } from "./moonSurface";
+import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
+import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
   type PortfolioCoreView,
@@ -2222,6 +2224,23 @@ export default function ResumeSpace3D({
   const [moonHtmlClosing, setMoonHtmlClosing] = useState(false);
   const moonHtmlCloseTimerRef = useRef<number | null>(null);
   const MOON_HTML_CLOSE_MS = 450;
+  // HD-16 trial: "See details" on a trial moon opens the Falcon's cockpit.
+  // "gone" plays the curtain lifting after leaving, before unmounting.
+  const [cockpitStage, setCockpitStage] = useState<CockpitStage | "gone" | null>(null);
+  // While set, the cockpit drives the camera in place of the orbit camera.
+  const cockpitCameraRef = useRef<
+    | ((
+        instruction: OrbitCameraInstruction,
+        camera: THREE.PerspectiveCamera,
+        controls: { setLookAt: (...args: [number, number, number, number, number, number, boolean]) => unknown },
+      ) => boolean)
+    | null
+  >(null);
+  const cockpitTimersRef = useRef<number[]>([]);
+  const orbitMoonMeshRef = useRef<THREE.Mesh | null>(null);
+  const orbitCompanySlugRef = useRef<string | null>(null);
+  const labelLayerRef = useRef<HTMLElement | null>(null);
+  const enterCockpitRef = useRef<(() => boolean) | null>(null);
   const [droneSoundEnabled, setDroneSoundEnabled] = useState(false);
   const [droneSoundVolume, setDroneSoundVolume] = useState(0.35);
   const [falconSoundEnabled, setFalconSoundEnabled] = useState(false);
@@ -6772,6 +6791,105 @@ export default function ResumeSpace3D({
       return null;
     },
   });
+
+  // ── HD-16 trial: the cockpit ────────────────────────────────────────
+  const leaveCockpitRef = useRef<(() => void) | null>(null);
+  const cockpitLater = (ms: number, fn: () => void) => {
+    cockpitTimersRef.current.push(window.setTimeout(fn, ms));
+  };
+  const setCockpitScenery = (inside: boolean) => {
+    // From the pilot's seat the ship itself, the memories and the moon
+    // labels would sit in the windshield; they come back on leaving.
+    if (spaceshipRef.current) spaceshipRef.current.visible = !inside;
+    if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = !inside;
+    if (labelLayerRef.current) labelLayerRef.current.style.visibility = inside ? "hidden" : "";
+  };
+  enterCockpitRef.current = () => {
+    if (!MOON_SURFACE_TRIAL.has(orbitCompanySlugRef.current ?? "")) return false;
+    const camera = sceneRef.current.camera;
+    const ship = spaceshipRef.current;
+    const moon = orbitMoonMeshRef.current;
+    if (!camera || !ship || !moon || cockpitStage) return false;
+    hologramDroneRef.current?.setContentSuppressed(true);
+    setMoonIntroComplete(true);
+    setCockpitStage("approach");
+
+    const startedAt = performance.now();
+    const fromPosition = camera.position.clone();
+    const shipPosition = new THREE.Vector3();
+    const moonPosition = new THREE.Vector3();
+    const up = new THREE.Vector3();
+    const forward = new THREE.Vector3();
+    const target = new THREE.Vector3();
+    const moonRadius = (moon.geometry.boundingSphere?.radius ?? 30) * moon.scale.x;
+    // The horizon sits this far above the middle of the view, which puts it
+    // across the lower part of the windshield, with space above it.
+    const HORIZON_ABOVE_CENTER = THREE.MathUtils.degToRad(13);
+    let inside = false;
+    cockpitCameraRef.current = (instruction, cam, controls) => {
+      ship.getWorldPosition(shipPosition);
+      moon.getWorldPosition(moonPosition);
+      if (!inside) {
+        // Push in toward the ship while the curtain falls.
+        const t = Math.min(1, (performance.now() - startedAt) / 1500);
+        const k = t * t * (3 - 2 * t);
+        cam.position.copy(fromPosition).lerp(shipPosition, k * 0.85);
+        cam.lookAt(shipPosition);
+      } else {
+        // The pilot's seat: forward along the orbit, looking down at the horizon.
+        up.copy(shipPosition).sub(moonPosition).normalize();
+        forward.copy(instruction.cameraTarget).sub(instruction.cameraPosition);
+        forward.addScaledVector(up, -forward.dot(up));
+        if (forward.lengthSq() < 1e-6) forward.set(1, 0, 0).addScaledVector(up, -up.x);
+        forward.normalize();
+        cam.position.copy(shipPosition).addScaledVector(up, moonRadius * 0.02);
+        // Seen from this height, the horizon is this far below level.
+        const dip = Math.acos(Math.min(1, moonRadius / cam.position.distanceTo(moonPosition)));
+        const pitch = dip + HORIZON_ABOVE_CENTER;
+        target.copy(cam.position)
+          .addScaledVector(forward, Math.cos(pitch) * moonRadius)
+          .addScaledVector(up, -Math.sin(pitch) * moonRadius);
+        cam.up.copy(up);
+        cam.lookAt(target);
+      }
+      cam.updateMatrixWorld();
+      controls.setLookAt(cam.position.x, cam.position.y, cam.position.z, shipPosition.x, shipPosition.y, shipPosition.z, false);
+      return true;
+    };
+    cockpitLater(1550, () => {
+      inside = true;
+      setCockpitScenery(true);
+      setCockpitStage("inside");
+    });
+    return true;
+  };
+  leaveCockpitRef.current = () => {
+    setCockpitStage("leaving");
+    cockpitLater(650, () => {
+      // Behind the black: put the orbit camera straight back, no sweep.
+      cockpitCameraRef.current = (instruction, cam, controls) => {
+        const p = instruction.cameraPosition;
+        const t = instruction.cameraTarget;
+        cam.position.copy(p);
+        if (instruction.cameraUp) cam.up.copy(instruction.cameraUp);
+        cam.lookAt(t);
+        cam.updateMatrixWorld();
+        controls.setLookAt(p.x, p.y, p.z, t.x, t.y, t.z, false);
+        cockpitCameraRef.current = null;
+        return true;
+      };
+      setCockpitScenery(false);
+      hologramDroneRef.current?.setContentSuppressed(false);
+      setCockpitStage("gone");
+      cockpitLater(850, () => setCockpitStage(null));
+    });
+  };
+  useEffect(
+    () => () => {
+      cockpitTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    },
+    [],
+  );
 
   completeActiveNavigationRef.current = completeActiveNavigation;
 
@@ -15650,6 +15768,7 @@ export default function ResumeSpace3D({
       handleContextLost,
       handleContextRestored,
     } = sceneSetup;
+    labelLayerRef.current = labelRenderer.domElement;
     composerRef.current = composer;
 
     // clickable overlay registry (planes that should be raycast-targeted)
@@ -15754,6 +15873,8 @@ export default function ResumeSpace3D({
     });
 
     hologramDroneRef.current.setOnSeeDetails(() => {
+      // HD-16 trial: a trial moon's details open in the cockpit instead.
+      if (enterCockpitRef.current?.()) return;
       debugLog("drone", "See details clicked — transitioning to HTML layout");
       setMoonIntroComplete(true);
       setMoonHtmlVisible(true);
@@ -19350,6 +19471,8 @@ export default function ResumeSpace3D({
 
       // Kick off orbit
       enterOrbit(moonMesh, moonRadius, ship);
+      orbitMoonMeshRef.current = moonMesh;
+      orbitCompanySlugRef.current = typeof company?.slug === "string" ? company.slug : null;
       // HD-15: the scan reveals the company's surface as we arrive.
       (moonMesh.userData.moonSurface as MoonSurfaceController | undefined)?.reveal();
       setOrbitPhase("hold");
@@ -20341,6 +20464,7 @@ export default function ResumeSpace3D({
       aboutJourneyRef,
       aboutJourneyPendingEntryRef,
       navigationDistanceRef,
+      cockpitCameraRef,
     });
 
     // Trigger loading complete with camera animation
@@ -25612,6 +25736,14 @@ export default function ResumeSpace3D({
           />
         </div>
       </div>
+      {overlayContent && cockpitStage && (
+        <CockpitView
+          content={overlayContent}
+          stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
+          gone={cockpitStage === "gone"}
+          onLeave={() => leaveCockpitRef.current?.()}
+        />
+      )}
       {overlayContent && moonHtmlVisible && (
         <div ref={moonHtmlLayoutRef}>
           <MoonOrbitHtmlLayout

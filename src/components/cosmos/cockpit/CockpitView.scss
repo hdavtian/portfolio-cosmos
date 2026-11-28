@@ -1,0 +1,414 @@
+// HD-16: the cockpit view of a job's details. See CockpitView.tsx.
+
+$ease: cubic-bezier(0.6, 0.02, 0.2, 1);
+$hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
+
+.cockpit {
+  position: fixed;
+  inset: 0;
+  // Above the universe's own controls (memories bar, console button), which
+  // would otherwise float over the cockpit.
+  z-index: 100000;
+  overflow: hidden;
+  color: #d8f4ff;
+  font-family: $hud;
+}
+
+// Paintings are 16:9; the stage covers the window at that shape, cropping
+// whichever way the window is longer.
+.cockpit-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100vw, 177.78vh);
+  height: max(56.25vw, 100vh);
+  transform: translate(-50%, -50%);
+}
+
+.cockpit-shot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.55s ease,
+    transform 0.95s $ease;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    // Painted light strips are pure white; take the edge off so the
+    // cockpit sits with the dark space outside.
+    filter: brightness(0.9) contrast(1.05) saturate(0.95);
+  }
+
+  &.is-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  // Moving deeper: each shot zooms toward the next while the next fades in.
+  &--front.is-zoomed {
+    transform: scale(1.45);
+  }
+  &--side:not(.is-visible) {
+    transform: scale(1.12);
+  }
+  &--side.is-zoomed {
+    transform: scale(2.6);
+  }
+  &--console:not(.is-visible) {
+    transform: scale(1.06);
+  }
+}
+
+.cockpit--moving .cockpit-shot {
+  pointer-events: none;
+}
+
+// ---- hotspots: invisible areas that glow and name themselves on hover ----
+.cockpit-spot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  cursor: pointer;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -6%;
+    border-radius: 40%;
+    background: radial-gradient(closest-side, rgba(140, 220, 255, 0.4), rgba(140, 220, 255, 0));
+    mix-blend-mode: screen;
+    opacity: 0;
+    transition: opacity 0.45s;
+  }
+  &:hover::before,
+  &:focus-visible::before {
+    opacity: 1;
+  }
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.cockpit-spot__label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -40%);
+  display: grid;
+  gap: 2px;
+  padding: 8px 20px;
+  white-space: nowrap;
+  text-align: center;
+  pointer-events: none;
+  border-radius: 40%;
+  background: radial-gradient(closest-side, rgba(3, 14, 24, 0.85), rgba(3, 14, 24, 0));
+  text-shadow:
+    0 0 6px rgba(120, 220, 255, 0.9),
+    0 0 18px rgba(80, 180, 255, 0.6);
+  opacity: 0;
+  transition:
+    opacity 0.45s,
+    transform 0.45s;
+
+  b {
+    font-size: clamp(14px, 1.35vw, 24px);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  i {
+    font-size: clamp(11px, 0.9vw, 15px);
+    font-style: normal;
+    letter-spacing: 0.06em;
+    opacity: 0.8;
+  }
+}
+
+.cockpit-spot:hover .cockpit-spot__label,
+.cockpit-spot:focus-visible .cockpit-spot__label {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+
+// On arrival the labels show once, so the visitor knows what can be clicked.
+.cockpit--inside .cockpit-spot__label {
+  animation: cockpit-teach 3.4s ease 1s backwards;
+}
+
+@keyframes cockpit-teach {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+// ---- indicator lights ----
+.cockpit-light {
+  position: absolute;
+  width: 0.5%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  box-shadow: 0 0 10px 3px currentColor;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: cockpit-blink 2.8s ease-in-out infinite;
+
+  &--small {
+    width: 0.7%;
+  }
+}
+
+@keyframes cockpit-blink {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+// ---- the console's screen ----
+.cockpit-screen {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 1.4% / 2.4%;
+  transition:
+    background 0.4s,
+    box-shadow 0.4s;
+
+  &--running {
+    // Solid enough that the painted schematic doesn't show through.
+    background: rgba(3, 12, 20, 0.98);
+    box-shadow: inset 0 0 50px rgba(60, 200, 255, 0.22);
+  }
+}
+
+.cockpit-screen__tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(3, 12, 20, 0.88);
+  border-bottom: 1px solid rgba(90, 210, 255, 0.35);
+
+  button {
+    padding: 5px 12px;
+    border: 1px solid rgba(90, 210, 255, 0.45);
+    border-radius: 3px;
+    background: transparent;
+    color: #9fe3ff;
+    font: 700 clamp(11px, 0.85vw, 15px) $hud;
+    letter-spacing: 0.14em;
+    cursor: pointer;
+    transition:
+      background 0.25s,
+      color 0.25s;
+
+    &:hover {
+      background: rgba(90, 210, 255, 0.14);
+    }
+    &.is-active {
+      background: rgba(90, 210, 255, 0.85);
+      color: #021018;
+    }
+  }
+}
+
+.cockpit-screen__company {
+  margin-left: auto;
+  font-size: clamp(11px, 0.85vw, 15px);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(159, 227, 255, 0.75);
+}
+
+.cockpit-screen__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.cockpit-screen__prompt {
+  position: absolute;
+  left: 50%;
+  bottom: 8%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 16px;
+  background: rgba(3, 12, 20, 0.8);
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  color: #9fe3ff;
+  font-size: clamp(12px, 1vw, 17px);
+  letter-spacing: 0.24em;
+  animation: cockpit-blink 1.6s ease-in-out infinite;
+}
+
+// The overlay is a canvas, which doesn't stretch to its insets on its own.
+.cockpit-screen__static {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+  pointer-events: none;
+}
+
+// The console's physical buttons.
+.cockpit-key {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+  transition: box-shadow 0.25s;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    box-shadow: 0 0 18px 5px rgba(255, 250, 220, 0.65);
+  }
+  &.is-active {
+    box-shadow: 0 0 14px 4px rgba(110, 220, 255, 0.85);
+  }
+  &--red:hover,
+  &--red:focus-visible {
+    box-shadow: 0 0 20px 6px rgba(255, 70, 50, 0.8);
+  }
+}
+
+// ---- framing and controls ----
+.cockpit-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+.cockpit-bar {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.cockpit-button {
+  padding: 8px 16px;
+  border: 1px solid rgba(90, 210, 255, 0.55);
+  border-radius: 3px;
+  background: rgba(3, 12, 20, 0.78);
+  color: #bfefff;
+  font: 700 14px $hud;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+
+  &:hover {
+    background: rgba(90, 210, 255, 0.2);
+  }
+}
+
+.cockpit-bar__company {
+  margin-left: auto;
+  padding: 6px 12px;
+  background: rgba(3, 12, 20, 0.6);
+  font-size: 14px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+// ---- the movie-style cuts in and out ----
+.cockpit-curtain {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+
+.cockpit--approach,
+.cockpit--leaving {
+  pointer-events: none;
+}
+
+.cockpit--approach {
+  .cockpit-stage,
+  .cockpit-vignette,
+  .cockpit-bar {
+    opacity: 0;
+  }
+  // Mounted black would hide the push toward the ship: fade in from clear.
+  .cockpit-curtain {
+    opacity: 1;
+    animation: cockpit-curtain-in 0.9s ease 0.55s backwards;
+  }
+}
+
+@keyframes cockpit-curtain-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cockpit--leaving .cockpit-curtain {
+  opacity: 1;
+  transition-duration: 0.6s;
+}
+
+// Back in orbit: the paintings are already gone; the curtain lifts.
+.cockpit--leaving.cockpit--gone {
+  .cockpit-stage,
+  .cockpit-vignette,
+  .cockpit-bar {
+    opacity: 0;
+  }
+  .cockpit-curtain {
+    opacity: 0;
+    transition-duration: 0.8s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-shot,
+  .cockpit-curtain {
+    transition-duration: 0.01s !important;
+  }
+  .cockpit-light,
+  .cockpit-screen__prompt,
+  .cockpit--inside .cockpit-spot__label {
+    animation: none;
+  }
+}
