@@ -170,6 +170,7 @@ import {
 } from "./introSequence";
 import MoonOrbitHtmlLayout from "./MoonOrbitHtmlLayout";
 import { buildMoonPortfolioPayload } from "./moonPortfolioSelector";
+import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } from "./moonSurface";
 import {
   buildPortfolioRegistryModel,
   type PortfolioCoreView,
@@ -1449,6 +1450,12 @@ const EXPERIENCE_MOON_OVERLAY_TEXTURE_BY_JOB_ID: Record<string, string> = {
   unitedlayer: "/textures/custom-planet-textures/unitedlayer.jpg",
   stormscape: "/textures/custom-planet-textures/stormscape.jpg",
 };
+
+// HD-15 trial: these moons wear their company's own surface (moonSurface.ts)
+// in place of the see-through screenshot shell.
+const MOON_SURFACE_TRIAL = new Set(["boingo", "rpa", "earthlink"]);
+// A trial moon with no color of its own and no portfolio core.
+const MOON_SURFACE_DEFAULT_COLOR = "#8fb8ff";
 
 const EXPERIENCE_MOON_BASE_TEXTURES: string[] = [
   "/textures/custom-planet-textures/2k_jupiter.jpg",
@@ -16475,11 +16482,38 @@ export default function ResumeSpace3D({
     const experienceStartOffset = Math.PI * 0.15;
     const experienceMoonMeshes: THREE.Mesh[] = [];
 
+    // HD-15: what a trial moon's surface is made of. The skin picked in the
+    // admin wins; then the job's portfolio screenshots (as "See details"
+    // finds them); then the old hard-coded homepage; else none, and the
+    // surface draws a made-up homepage in the moon's color.
+    const moonSurfaceImages = (job: SpaceJob): string[] => {
+      if (job.moonSkinUrl) return [job.moonSkinUrl];
+      const payload = moonPortfolioByCompanyId.get(job.slug.trim());
+      const urls = (payload?.tabs ?? []).flatMap((tab) =>
+        tab.cards.flatMap((card) => [
+          ...card.mediaItems,
+          ...(card.subcategories ?? []).flatMap((sub) => sub.mediaItems),
+        ]),
+      )
+        .filter((item) => item.type === "image" && item.textureUrl)
+        .map((item) => item.textureUrl);
+      if (urls.length > 0) return [...new Set(urls)];
+      const legacy = EXPERIENCE_MOON_OVERLAY_TEXTURE_BY_JOB_ID[job.slug];
+      return legacy ? [legacy] : [];
+    };
+    const moonColorFor = (job: SpaceJob): string => {
+      if (job.moonColor) return job.moonColor;
+      const coreSlugs =
+        moonPortfolioMapping.find((mapping) => mapping.experienceSlug === job.slug)?.coreSlugs ?? [];
+      return portfolioCores.find((core) => coreSlugs.includes(core.slug))?.color ?? MOON_SURFACE_DEFAULT_COLOR;
+    };
+
     experienceJobs.forEach((job, i) => {
       const overlayTextureUrl =
         EXPERIENCE_MOON_OVERLAY_TEXTURE_BY_JOB_ID[job.slug];
       const baseTextureUrl =
         EXPERIENCE_MOON_BASE_TEXTURES[i % EXPERIENCE_MOON_BASE_TEXTURES.length];
+      const surfaceColor = MOON_SURFACE_TRIAL.has(job.slug) ? moonColorFor(job) : null;
 
       // Job moons should be clickable with section index 2+i
       // (section 0 = hero+summary, section 1 = skills, sections 2+ = jobs)
@@ -16493,9 +16527,17 @@ export default function ResumeSpace3D({
         2 + i,
         baseTextureUrl,
         experienceStartOffset + (i * Math.PI * 2) / experienceCount,
-        {
-          enabled: false,
-        },
+        surfaceColor
+          ? {
+              // The company's color as its atmosphere.
+              enabled: true,
+              rimColor: new THREE.Color(surfaceColor).getHex(),
+              rimStrength: 0.24,
+              scale: 1.06,
+            }
+          : {
+              enabled: false,
+            },
         {
           enabled: true,
           textureUrl:
@@ -16506,11 +16548,27 @@ export default function ResumeSpace3D({
           segments: 64,
         },
         {
-          enabled: true,
+          enabled: !surfaceColor,
           textureUrl: overlayTextureUrl,
           opacity: 0.5,
         },
       );
+
+      if (surfaceColor) {
+        void composeMoonSurface({
+          company: job.company,
+          images: moonSurfaceImages(job),
+          color: surfaceColor,
+          terrainUrl: baseTextureUrl,
+        }).then((canvas) => {
+          moonMesh.userData.moonSurface = attachMoonSurface(
+            moonMesh,
+            canvas,
+            surfaceColor,
+            rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8,
+          );
+        });
+      }
 
       const greyShades = [255, 220, 180, 140, 100, 60, 0];
       const makeRingInterpolator = () => {
@@ -19287,6 +19345,8 @@ export default function ResumeSpace3D({
 
       // Kick off orbit
       enterOrbit(moonMesh, moonRadius, ship);
+      // HD-15: the scan reveals the company's surface as we arrive.
+      (moonMesh.userData.moonSurface as MoonSurfaceController | undefined)?.reveal();
       setOrbitPhase("hold");
       shipLog(`Orbit hold — ${name}`, "orbit");
       debugLog("orbit", "Phase → hold");
