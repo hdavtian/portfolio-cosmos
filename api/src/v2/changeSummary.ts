@@ -80,6 +80,8 @@ const FIELD_NAMES: Record<string, string> = {
   fontColor: "color",
   fontShadow: "glow",
   navLabel: "short name",
+  moonSkin: "moon skin",
+  moonColor: "moon color",
   jobMemories: "memories",
   includeOnResume: "on resume",
   skillsUsed: "skills used",

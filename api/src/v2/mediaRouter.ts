@@ -77,6 +77,7 @@ const countReferences = async (mediaId: string): Promise<number> => {
           { "clientVariants.mediaId": objectId },
           { "clientVariants.galleryMedia.mediaId": objectId },
           { "blocks.mediaId": objectId },
+          { "moonSkin.mediaId": objectId },
         ],
       }),
     ),

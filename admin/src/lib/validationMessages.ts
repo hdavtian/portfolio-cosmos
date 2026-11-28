@@ -23,6 +23,8 @@ const FIELD_LABELS: Record<string, string> = {
   startDate: "Start date",
   endDate: "End date",
   orbitColor: "Orbit color",
+  moonSkin: "Moon skin",
+  moonColor: "Moon color",
   altText: "Alt text",
 };
 
