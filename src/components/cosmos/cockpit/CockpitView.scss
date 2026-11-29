@@ -1162,6 +1162,12 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   right: 10px;
   top: 10px;
   width: 220px;
+  transition: width 0.35s ease;
+
+  // While a feed is live (targeting or the flight cam), twice the size.
+  &:has(.cockpit-targeting.is-live) {
+    width: 440px;
+  }
 
   .cockpit-targeting__idle {
     display: none;
@@ -1173,11 +1179,15 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
-// The picked destination, bottom left, above the locate buttons.
+// The picked destination, centred on the chart so Engage can't be missed.
 .cockpit-nav__dest.cockpit-nav__float {
-  left: 10px;
-  bottom: 42px;
-  width: 230px;
+  left: 50%;
+  top: 50%;
+  width: 260px;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 6px 28px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 200, 90, 0.25);
 }
 
 .cockpit-nav__targeting {
