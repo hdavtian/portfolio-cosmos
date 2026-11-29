@@ -10,6 +10,8 @@ import CockpitHud from "./CockpitHud";
 import CockpitNavConsole, { type NavConsoleProps, type NavPick } from "./CockpitNavConsole";
 import MonitorSurface, { type Point } from "./MonitorSurface";
 import CockpitScanner from "./CockpitScanner";
+import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
+import { setMainViewMode } from "./holoChart3D";
 import type { HoloBody } from "./CockpitHoloMap";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
@@ -29,12 +31,14 @@ import "./CockpitView.scss";
 export type CockpitStage = "approach" | "inside" | "leaving";
 // The two monitors: the Falcon schematic on the left wall (the ship's
 // computer) and the big one on the right wall (the navicomputer).
-type View = "front" | "left" | "right" | "monitor" | "navmonitor";
+type View = "front" | "left" | "right" | "monitor" | "navmonitor" | "scanner";
+type CloseUp = "monitor" | "navmonitor" | "scanner";
+const isCloseUp = (view: View): view is CloseUp => view === "monitor" || view === "navmonitor" || view === "scanner";
 type Program = "portfolio" | "narrative" | "tech";
 // The screen's glitches between programs: the details view's own effects.
 type Glitch = "static" | "bars" | "rgb" | "matrix";
 
-const PANORAMA = "/textures/cockpit/falcon-panorama.webp";
+const PANORAMA = "/textures/cockpit/falcon-panorama-v2.webp";
 // The panorama's own size; everything on it is placed in these pixels.
 const PANO_W = 2172;
 const PANO_H = 724;
@@ -55,6 +59,10 @@ const MONITOR_SCREEN: Rect = { x: 238, y: 275, w: 189, h: 131 };
 // The big monitor on the right wall: the navicomputer runs on its screen.
 const NAV_MONITOR: Rect = { x: 1640, y: 240, w: 400, h: 215 };
 const NAV_MONITOR_SCREEN: Rect = { x: 1653, y: 258, w: 369, h: 188 };
+// The small radar screen beside the Falcon monitor: the viewer runs on it.
+const SCANNER_MONITOR: Rect = { x: 462, y: 266, w: 136, h: 140 };
+const SCANNER_SCREEN: Rect = { x: 474, y: 277, w: 112, h: 117 };
+const CLOSE_UPS: Record<CloseUp, Rect> = { monitor: MONITOR, navmonitor: NAV_MONITOR, scanner: SCANNER_MONITOR };
 
 // The monitors' glass, corner by corner (top-left, top-right, bottom-right,
 // bottom-left, panorama pixels), and the size their live content is laid out
@@ -69,6 +77,8 @@ const SURFACE_CORNERS: Record<"program" | "scanner" | "nav", [Point, Point, Poin
   nav: [[1655, 260], [2020, 258], [2022, 445], [1653, 446]],
 };
 const SCANNER_LAYOUT = { width: 340, height: 362 };
+// The windshield's clear glass (panorama pixels), where the universe shows.
+const GLASS: Rect = { x: 698, y: 57, w: 773, h: 343 };
 
 // The windshield view is framed by what it shows: exactly the arch, so the
 // instrument walls stay out of sight and turning to them is a surprise, down
@@ -89,7 +99,8 @@ const DRIFT_ROOM = 24;
 // Hotspots, in panorama pixels, and the view each belongs to.
 const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: string }> = [
   { id: "console", view: "front", rect: { x: 869, y: 429, w: 429, h: 81 }, label: "Ship's computer", hint: "Projects, roles and tech" },
-  { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 386, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 238, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "scanner", view: "left", rect: { x: 458, y: 252, w: 144, h: 165 }, label: "Viewer", hint: "Look at the ship, moons, the Destroyer" },
   { id: "navmonitor", view: "right", rect: NAV_MONITOR, label: "Navicomputer", hint: "Chart and plot a course" },
 ];
 
@@ -132,8 +143,8 @@ const ZOOM_MS = 1100;
 
 /** The panorama's scale and offset for a view, in a window this size. */
 function placement(view: View, vw: number, vh: number) {
-  if (view === "monitor" || view === "navmonitor") {
-    const monitor = view === "monitor" ? MONITOR : NAV_MONITOR;
+  if (isCloseUp(view)) {
+    const monitor = CLOSE_UPS[view];
     const k = MONITOR_FILL * Math.min(vw / monitor.w, vh / monitor.h);
     const cx = monitor.x + monitor.w / 2;
     const cy = monitor.y + monitor.h / 2;
@@ -184,6 +195,8 @@ interface Props {
   getHoloBodies?: () => HoloBody[];
   /** The ship's heading in the x/z plane, so the scanner shows its nose up. */
   getShipHeading?: () => number;
+  /** The viewer on the radar screen: a camera pointed with buttons. */
+  viewer?: ViewerProps;
 }
 
 const CockpitView: React.FC<Props> = ({
@@ -195,6 +208,7 @@ const CockpitView: React.FC<Props> = ({
   navConsole,
   getHoloBodies,
   getShipHeading,
+  viewer,
 }) => {
   const [view, setView] = useState<View>("front");
   const [moving, setMoving] = useState(false);
@@ -243,7 +257,7 @@ const CockpitView: React.FC<Props> = ({
     content.moonPortfolio.tabs.length > 0 &&
     content.moonPortfolio.tabs.some((t) => t.cards.length > 0);
   const programs = useMemo<Program[]>(
-    () => (!content ? [] : hasPortfolio ? ["portfolio", "narrative", "tech"] : ["narrative", "tech"]),
+    () => (!content ? [] : hasPortfolio ? ["narrative", "portfolio", "tech"] : ["narrative", "tech"]),
     [content, hasPortfolio],
   );
   // A moon's details that arrived while flying: the ship's computer calls for
@@ -328,6 +342,19 @@ const CockpitView: React.FC<Props> = ({
     else if (view !== "navmonitor") go("right", PAN_MS, () => go("navmonitor", ZOOM_MS));
   }, [go, moving, navConsole, view]);
 
+  /** Zoom into the radar screen beside the Falcon monitor, where the viewer runs. */
+  const openViewer = useCallback(() => {
+    if (moving || !viewer) return;
+    if (view === "left") go("scanner", ZOOM_MS);
+    else if (view !== "scanner") go("left", PAN_MS, () => go("scanner", ZOOM_MS));
+  }, [go, moving, viewer, view]);
+
+  /** Out of the viewer, back to the left wall. */
+  const leaveViewer = useCallback(() => {
+    if (moving || view !== "scanner") return;
+    go("left", ZOOM_MS);
+  }, [go, moving, view]);
+
   /** Out of the navicomputer, back to the right wall. */
   const leaveNavComputer = useCallback(() => {
     if (moving || view !== "navmonitor") return;
@@ -358,12 +385,15 @@ const CockpitView: React.FC<Props> = ({
           ? { left: { to: "front", label: "Windshield", quiet: true } }
           : view === "navmonitor"
             ? { left: { to: "right", label: "Systems" }, right: { to: "right", label: "Systems" } }
+            : view === "scanner"
+              ? { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } }
             : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
     if (!target || moving) return;
     if (view === "monitor") leaveComputer();
     else if (view === "navmonitor") leaveNavComputer();
+    else if (view === "scanner") leaveViewer();
     else go(target.to, PAN_MS);
   };
   /** From the keyboard: light the side's zone for a moment, then go. */
@@ -399,6 +429,7 @@ const CockpitView: React.FC<Props> = ({
       if (event.key === "Escape") {
         if (view === "monitor") leaveComputer();
         else if (view === "navmonitor") leaveNavComputer();
+        else if (view === "scanner") leaveViewer();
         else if (view !== "front") go("front", PAN_MS);
         else onLeave();
       } else if (event.key === "ArrowLeft") {
@@ -412,11 +443,33 @@ const CockpitView: React.FC<Props> = ({
   });
 
   const at = placement(view, size.w, size.h);
+  // Zoomed into a monitor, the universe behind shows only through whatever
+  // windshield glass is in the window (allowing for the drift): none, and it
+  // isn't drawn; a sliver at the edge, and it's drawn at a quarter rate.
+  const glassOnScreen = onScreen(GLASS, at);
+  const glassLeft = Math.max(glassOnScreen.left, -DRIFT_ROOM);
+  const glassRight = Math.min(glassOnScreen.left + glassOnScreen.width, size.w + DRIFT_ROOM);
+  const glassTop = Math.max(glassOnScreen.top, -DRIFT_ROOM);
+  const glassBottom = Math.min(glassOnScreen.top + glassOnScreen.height, size.h + DRIFT_ROOM);
+  const glassShown = Math.max(0, glassRight - glassLeft) * Math.max(0, glassBottom - glassTop);
+  const settledCloseUp = stage === "inside" && !gone && !moving && isCloseUp(view);
+  const mainMode = !settledCloseUp
+    ? "shown"
+    : glassShown === 0
+      ? "hidden"
+      : glassShown < size.w * size.h * 0.06
+        ? "glimpsed"
+        : "shown";
+  useEffect(() => {
+    setMainViewMode(mainMode);
+  }, [mainMode]);
+  useEffect(() => () => setMainViewMode("shown"), []);
   // A wall's live screens run while it's in view or being zoomed into or out
   // of; once a zoom lands, the full-size screen takes over.
-  const showLeftScreens = view === "left" || (view === "monitor" && (moving || !screenOn));
+  const showLeftScreens =
+    view === "left" || (view === "monitor" && (moving || !screenOn)) || (view === "scanner" && moving);
   // Each wall screen's layout size: its zoomed-in size in this window.
-  const zoomedSize = (screen: Rect, monitorView: "monitor" | "navmonitor") => {
+  const zoomedSize = (screen: Rect, monitorView: CloseUp) => {
     const zoomed = placement(monitorView, size.w, size.h);
     return { width: Math.round(screen.w * zoomed.k), height: Math.round(screen.h * zoomed.k) };
   };
@@ -525,13 +578,13 @@ const CockpitView: React.FC<Props> = ({
 
         {/* Hotspots, placed in window pixels so their labels keep their size. */}
         {!moving &&
-          SPOTS.filter((spot) => spot.view === view).map((spot) => (
+          SPOTS.filter((spot) => spot.view === view && (spot.id !== "scanner" || !!viewer)).map((spot) => (
             <button
               key={spot.id}
               type="button"
               className="cockpit-spot"
               style={onScreen(spot.rect, at)}
-              onClick={spot.id === "navmonitor" ? openNavComputer : openComputer}
+              onClick={spot.id === "navmonitor" ? openNavComputer : spot.id === "scanner" ? openViewer : openComputer}
             >
               <span className="cockpit-spot__label">
                 <b>{spot.label}</b>
@@ -543,6 +596,9 @@ const CockpitView: React.FC<Props> = ({
         {/* Travel messages and readouts on the glass, at the windshield. */}
         {/* Mounted for the whole visit so it misses nothing; seen only at the windshield. */}
         <CockpitHud style={onScreen(HUD_ON_GLASS, at)} hidden={view !== "front" || moving || stage !== "inside"} />
+
+        {/* The viewer, live over the zoomed radar screen. */}
+        {view === "scanner" && !moving && viewer && <CockpitViewer {...viewer} style={onScreen(SCANNER_SCREEN, at)} />}
 
         {/* The navicomputer, live over the right wall's zoomed monitor. */}
         {view === "navmonitor" && !moving && navConsole && (

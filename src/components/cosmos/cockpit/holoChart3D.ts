@@ -28,6 +28,36 @@ export const registerHoloDisplay = (display: HoloDisplay) => {
   };
 };
 
+/**
+ * The universe's own view can't be seen (the cockpit is zoomed into a monitor
+ * and no windshield glass is in the window): the render loop skips the main
+ * render, so a display drawing the scene again (the viewer) replaces that
+ * render rather than adding to it. With a sliver of glass at the window's
+ * edge it's drawn at half the rate.
+ */
+export type MainViewMode = "shown" | "glimpsed" | "hidden";
+let mainViewMode: MainViewMode = "shown";
+let mainViewFrame = 0;
+/**
+ * "glimpsed": only a sliver of windshield in the window; the universe is drawn
+ * every other frame, and the displays only on those frames too (a frame where
+ * only a display drew would show the glass empty: the canvas isn't kept).
+ */
+export const setMainViewMode = (mode: MainViewMode) => {
+  mainViewMode = mode;
+};
+/**
+ * This frame's plan: whether the universe's own view is drawn, and whether
+ * the displays may draw.
+ */
+export const planMainView = () => {
+  if (mainViewMode === "shown") return { main: true, displays: true };
+  if (mainViewMode === "hidden") return { main: false, displays: true };
+  mainViewFrame = (mainViewFrame + 1) % 2;
+  const on = mainViewFrame === 0;
+  return { main: on, displays: on };
+};
+
 const savedViewport = new THREE.Vector4();
 const savedScissor = new THREE.Vector4();
 const savedClear = new THREE.Color();

@@ -173,6 +173,7 @@ import { attachMoonSurface, composeMoonSurface, type MoonSurfaceController } fro
 import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
 import type { HoloBody } from "./cockpit/CockpitHoloMap";
 import CockpitTargeting from "./cockpit/CockpitTargeting";
+import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import "./cockpit/CockpitButton.scss";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
@@ -7269,6 +7270,83 @@ export default function ResumeSpace3D({
     shipNoseScratch.set(0, 0, 1).applyQuaternion(ship.getWorldQuaternion(new THREE.Quaternion()));
     return Math.atan2(shipNoseScratch.x, -shipNoseScratch.z);
   };
+
+  // HD-16: what the viewer (the radar screen, zoomed into) can point at. The
+  // bodies are found once; the list is rebuilt on each ask, so the Destroyer
+  // and the moon being orbited are always current.
+  const viewerBodiesRef = useRef<Array<{ id: string; label: string; kind: "sun" | "planet" | "moon"; mesh: THREE.Object3D }> | null>(null);
+  const viewerLatestRef = useRef({ resumeData, isOrbiting });
+  useEffect(() => {
+    viewerLatestRef.current = { resumeData, isOrbiting };
+  });
+  const getViewerSubjects = useCallback((): ViewerSubject[] => {
+    const scene = sceneRef.current.scene;
+    const { resumeData: resume, isOrbiting: orbiting } = viewerLatestRef.current;
+    if (!viewerBodiesRef.current && scene) {
+      // Each job by its short name, or its full company name where two share one.
+      const shortNames = resume.experience.map((exp) => exp.navLabel || exp.company);
+      const moonLabels = new Map(
+        resume.experience.map((exp, i) => [
+          exp.slug.toLowerCase(),
+          shortNames.filter((name) => name === shortNames[i]).length > 1 ? exp.company : shortNames[i],
+        ]),
+      );
+      const found: Array<{ id: string; label: string; kind: "sun" | "planet" | "moon"; mesh: THREE.Object3D }> = [];
+      scene.traverse((object) => {
+        const data = object.userData as Record<string, unknown>;
+        if (data?.isSun) {
+          found.push({ id: "sun", label: "Sun", kind: "sun", mesh: object });
+          return;
+        }
+        if (!(object as THREE.Mesh).isMesh || typeof data?.planetName !== "string") return;
+        const name = data.planetName;
+        const moonId = typeof data.moonId === "string" ? data.moonId.toLowerCase() : null;
+        if (name.toLowerCase() === "sun") found.push({ id: "sun", label: "Sun", kind: "sun", mesh: object });
+        else if (moonId?.startsWith("moon-")) {
+          const slug = moonId.slice(5);
+          found.push({ id: moonId, label: moonLabels.get(slug) ?? name, kind: "moon", mesh: object });
+        } else {
+          found.push({ id: `planet-${name.toLowerCase()}`, label: name.charAt(0).toUpperCase() + name.slice(1), kind: "planet", mesh: object });
+        }
+      });
+      // The moons (the jobs) first, then the planets.
+      found.sort((a, b) => (a.kind === "moon" ? 0 : 1) - (b.kind === "moon" ? 0 : 1));
+      if (found.length > 0) viewerBodiesRef.current = found;
+    }
+    const bodies = viewerBodiesRef.current ?? [];
+    const subjects: ViewerSubject[] = [
+      { id: "self", label: "Falcon", kind: "self", getObject: () => spaceshipRef.current },
+      {
+        id: "destroyer",
+        label: "Star Destroyer",
+        kind: "destroyer",
+        getObject: () => starDestroyerRef.current,
+        // Parked far below the universe between its appearances.
+        available: () => {
+          const destroyer = starDestroyerRef.current;
+          return !!destroyer && destroyer.getWorldPosition(new THREE.Vector3()).y > -50_000;
+        },
+        unavailableNote: "NO CONTACT · TURN ON THE DESTROYER PATROL TO FIND IT",
+      },
+    ];
+    const here = orbiting() ? focusedMoonRef.current : null;
+    const hereBody = here ? bodies.find((body) => body.mesh === here) : null;
+    if (hereBody) subjects.push({ id: `here-${hereBody.id}`, label: hereBody.label, kind: "here", getObject: () => hereBody.mesh });
+    for (const body of bodies) {
+      if (body === hereBody) continue;
+      subjects.push({ id: body.id, label: body.label, kind: body.kind, getObject: () => body.mesh });
+    }
+    return subjects;
+  }, []);
+  const cockpitViewer = useMemo<ViewerProps>(
+    () => ({
+      getScene: () => sceneRef.current.scene ?? null,
+      getMainCamera: () => (sceneRef.current.camera as THREE.PerspectiveCamera | undefined) ?? null,
+      getShip: () => spaceshipRef.current,
+      getSubjects: getViewerSubjects,
+    }),
+    [getViewerSubjects],
+  );
 
   // Arriving at another moon from the cockpit: its details on the screen.
   useEffect(() => {
@@ -16253,6 +16331,8 @@ export default function ResumeSpace3D({
     sceneRef.current.fillLight = fillLight;
 
     const { sunMesh, sunMaterial } = createSunMesh(rawTextureLoader);
+    // HD-16: so the cockpit's viewer can find it.
+    sunMesh.userData.isSun = true;
     scene.add(sunMesh);
     sceneRef.current.sunMaterial = sunMaterial;
 
@@ -26242,6 +26322,7 @@ export default function ResumeSpace3D({
           onLeave={() => leaveCockpitRef.current?.("user")}
           getHoloBodies={getHoloBodies}
           getShipHeading={getShipHeading}
+          viewer={cockpitViewer}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,
