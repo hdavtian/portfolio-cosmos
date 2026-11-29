@@ -7216,15 +7216,19 @@ export default function ResumeSpace3D({
         model: spaceshipRef.current,
       });
     }
-    // The Star Destroyer on its patrol: tracked, not a destination.
-    if (starDestroyerRef.current) {
-      starDestroyerRef.current.getWorldPosition(holoPosition);
+    // The Star Destroyer, tracked live while it's out in the universe (its
+    // fly-over, its lightspeed escort, Skills); not a destination. Between
+    // those moments it's parked far below the universe, which on the chart
+    // would land on the sun, so it's left off then.
+    const destroyer = starDestroyerRef.current;
+    if (destroyer) destroyer.getWorldPosition(holoPosition);
+    if (destroyer && holoPosition.y > -50_000) {
       bodies.push({
         id: "star-destroyer",
         label: "Star Destroyer",
         kind: "destroyer",
         ...holoPosition,
-        model: starDestroyerRef.current,
+        model: destroyer,
       });
     }
     return bodies;

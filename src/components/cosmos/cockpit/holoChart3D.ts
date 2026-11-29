@@ -73,16 +73,17 @@ export const renderHoloDisplays = (
 export const CHART_MAX_W = 960;
 export const CHART_MAX_H = 640;
 
-/** Chart radius in chart units. */
+/** Chart radius in chart units: the farthest planet or destination sits here. */
 const R = 10;
-const HEIGHT: Record<HoloBody["kind"], number> = {
-  sun: 1.5,
-  planet: 1.1,
-  anchor: 0.9,
-  moon: 0.55,
-  ship: 0.45,
-  destroyer: 0.8,
-};
+/**
+ * Positions are true to scale (one factor for everything, so the Falcon in
+ * orbit sits on its moon). Markers are not: like map pins they keep their
+ * size on screen, scaled with the zoom from their size at the fit view, so
+ * zooming in separates what's close together.
+ */
+const PIN_REFERENCE_DISTANCE = 13;
+/** Every marker stands the same height above its real place (at the fit view). */
+const LIFT = 0.6;
 /** How long each vessel's model is drawn on the chart (chart units). */
 const VESSEL_LENGTH = { ship: 0.5, destroyer: 1.3 };
 const CYAN = 0x6edcff;
@@ -108,6 +109,10 @@ export const FIT_VIEW = { elevation: 0.62, distance: 27 };
 
 interface Node {
   group: THREE.Group;
+  /** Carries the marker at its real height plus the lift. */
+  stand: THREE.Group;
+  /** The body's real height on the chart (chart units). */
+  height: number;
   body: THREE.Object3D;
   /** A vessel's copy of its model: turned as the real one each frame. */
   vessel?: THREE.Object3D;
@@ -124,9 +129,12 @@ const unit = new THREE.Vector3();
 
 export class HoloChart3D {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(38, 1.5, 0.1, 400);
+  readonly camera = new THREE.PerspectiveCamera(38, 1.5, 0.01, 400);
+  /** Marker scale for the current zoom (1 at the fit view). */
+  private pin = 1;
   private readonly nodes = new Map<string, Node>();
   private readonly route: THREE.Line;
+  private routeEnds: [Node, Node] | null = null;
   private readonly geometries = {
     sun: new THREE.SphereGeometry(0.5, 32, 16),
     sunGlow: new THREE.SphereGeometry(0.95, 24, 12),
@@ -203,7 +211,7 @@ export class HoloChart3D {
 
     // Light from the sun, and enough fill to read the night sides.
     const sunLight = new THREE.PointLight(0xfff0d0, 3, 0, 0);
-    sunLight.position.set(0, HEIGHT.sun, 0);
+    sunLight.position.set(0, LIFT, 0);
     this.scene.add(sunLight, new THREE.AmbientLight(0xdfefff, 1.3));
 
     // The course: ship to destination.
@@ -307,8 +315,9 @@ export class HoloChart3D {
         );
         break;
     }
-    mesh.position.y = HEIGHT[body.kind];
-    group.add(mesh);
+    const stand = new THREE.Group();
+    stand.add(mesh);
+    group.add(stand);
     const color =
       body.kind === "ship"
         ? 0xffd678
@@ -317,10 +326,11 @@ export class HoloChart3D {
           : body.kind === "sun"
             ? 0xffb050
             : CYAN;
+    // A unit pillar, stretched to the marker's height each frame.
     const pillar = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0, HEIGHT[body.kind], 0),
+        new THREE.Vector3(0, 1, 0),
       ]),
       this.material(
         new THREE.LineBasicMaterial({
@@ -336,19 +346,19 @@ export class HoloChart3D {
         new THREE.MeshBasicMaterial({
           color,
           transparent: true,
-          opacity: 0.25,
+          opacity: 0.12,
           depthWrite: false,
         }),
       ),
     );
     shadow.rotation.x = -Math.PI / 2;
-    shadow.position.y = 0.01;
-    // Each body's mark on the disc matches its size.
-    shadow.scale.setScalar(RADIUS[body.kind] / 0.22);
+    shadow.position.y = 0.002;
     group.add(pillar, shadow);
     this.scene.add(group);
     return {
       group,
+      stand,
+      height: 0,
       body: mesh,
       pillar,
       shadow,
@@ -359,37 +369,15 @@ export class HoloChart3D {
 
   /** Bring the chart up to date with the system (read live each frame). */
   sync(bodies: HoloBody[], currentTarget: string | null, now: number) {
-    // Scale from the planets and destinations only: their distances from the
-    // sun don't change, so a zoomed-in chart holds still.
+    // One factor for everything, from the planets and destinations (whose
+    // distances from the sun don't change, so a zoomed-in chart holds still).
     const far = Math.max(
       1,
       ...bodies
         .filter((b) => b.kind === "planet" || b.kind === "anchor")
         .map((b) => Math.hypot(b.x, b.z)),
     );
-    const scale = far / 40;
-    const toDisc = (b: HoloBody) => {
-      const d = Math.hypot(b.x, b.z);
-      if (d < 1e-6) return { x: 0, z: 0 };
-      const r = Math.min(
-        R * 1.02,
-        (Math.log10(1 + d / scale) / Math.log10(1 + far / scale)) * R,
-      );
-      return { x: (b.x / d) * r, z: (b.z / d) * r };
-    };
-    const byId = new Map(bodies.map((b) => [b.id, b]));
-    const reach = new Map<string, number>();
-    for (const b of bodies) {
-      const parent = b.parentId ? byId.get(b.parentId) : undefined;
-      if (!parent) continue;
-      reach.set(
-        parent.id,
-        Math.max(
-          reach.get(parent.id) ?? 0,
-          Math.hypot(b.x - parent.x, b.z - parent.z),
-        ),
-      );
-    }
+    const scale = R / far;
 
     const seen = new Set<string>();
     for (const b of bodies) {
@@ -399,24 +387,14 @@ export class HoloChart3D {
         node = this.makeNode(b);
         this.nodes.set(b.id, node);
       }
-      const parent = b.parentId ? byId.get(b.parentId) : undefined;
-      let { x, z } = toDisc(parent ?? b);
-      if (parent) {
-        // Moons ring their planet at their real bearings, spread out to be seen.
-        const dx = b.x - parent.x;
-        const dz = b.z - parent.z;
-        const local =
-          (Math.hypot(dx, dz) / Math.max(1e-6, reach.get(parent.id) ?? 1)) *
-          R *
-          0.17;
-        const a = Math.atan2(dz, dx);
-        x += Math.cos(a) * local;
-        z += Math.sin(a) * local;
-      }
+      const x = b.x * scale;
+      const z = b.z * scale;
+      node.height = b.y * scale;
       node.group.position.set(x, 0, z);
       // A moon's surface is composed after the moon exists: wear it once it's there.
       if (b.kind === "moon") {
-        const material = (node.body as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        const material = (node.body as THREE.Mesh)
+          .material as THREE.MeshStandardMaterial;
         const texture = b.texture ?? null;
         if (material.map !== texture) {
           material.map = texture;
@@ -428,7 +406,6 @@ export class HoloChart3D {
         this.syncVessel(node, b);
       } else if (b.kind !== "anchor") node.body.rotation.y = now * 0.0003;
       else node.body.rotation.y = now * 0.0008;
-      node.top.set(x, HEIGHT[b.kind], z);
     }
     for (const [id, node] of this.nodes) {
       if (seen.has(id)) continue;
@@ -452,16 +429,10 @@ export class HoloChart3D {
       target &&
       target.id !== ship.id
     );
-    if (this.route.visible && shipNode && targetNode) {
-      const position = this.route.geometry.getAttribute(
-        "position",
-      ) as THREE.BufferAttribute;
-      position.setXYZ(0, shipNode.top.x, shipNode.top.y, shipNode.top.z);
-      position.setXYZ(1, targetNode.top.x, targetNode.top.y, targetNode.top.z);
-      position.needsUpdate = true;
-      this.route.geometry.computeBoundingSphere();
-      this.route.computeLineDistances();
-    }
+    this.routeEnds =
+      this.route.visible && shipNode && targetNode
+        ? [shipNode, targetNode]
+        : null;
   }
 
   /**
@@ -511,8 +482,7 @@ export class HoloChart3D {
       pivot.userData.borrowed = true;
       copy.position.sub(centre);
       pivot.add(copy);
-      pivot.position.y = HEIGHT[b.kind];
-      node.group.add(pivot);
+      node.stand.add(pivot);
       node.vessel = pivot;
       node.source = model;
       node.body.visible = false;
@@ -531,6 +501,38 @@ export class HoloChart3D {
     this.camera.lookAt(target);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
+    this.layoutPins(distance);
+  }
+
+  /** Markers keep their size on screen: scale them, their lift and their pillars with the zoom. */
+  private layoutPins(distance: number) {
+    // Zooming in, markers first grow (to twice their size at the fit view),
+    // then hold their size on screen.
+    const k = Math.min(1, distance / PIN_REFERENCE_DISTANCE);
+    this.pin = k;
+    for (const node of this.nodes.values()) {
+      const lift = LIFT * k;
+      const y = node.height + lift;
+      node.stand.position.y = y;
+      node.stand.scale.setScalar(k);
+      node.pillar.scale.set(1, Math.max(1e-4, y), 1);
+      node.shadow.scale.setScalar((RADIUS[node.kind] / 0.22) * 0.7 * k);
+      node.top.set(node.group.position.x, y, node.group.position.z);
+    }
+    // The course line follows the markers it joins.
+    if (this.route.visible && this.routeEnds) {
+      const [from, to] = this.routeEnds;
+      const position = this.route.geometry.getAttribute(
+        "position",
+      ) as THREE.BufferAttribute;
+      position.setXYZ(0, from.top.x, from.top.y, from.top.z);
+      position.setXYZ(1, to.top.x, to.top.y, to.top.z);
+      position.needsUpdate = true;
+      this.route.geometry.computeBoundingSphere();
+      this.route.computeLineDistances();
+      (this.route.material as THREE.LineDashedMaterial).dashSize = 0.3 * k;
+      (this.route.material as THREE.LineDashedMaterial).gapSize = 0.2 * k;
+    }
   }
 
   /** A body's label point in chart-canvas pixels (null when behind the camera). */
@@ -554,7 +556,7 @@ export class HoloChart3D {
     cameraUp.set(0, 1, 0).applyQuaternion(this.camera.quaternion);
     unit
       .copy(node.top)
-      .addScaledVector(cameraUp, RADIUS[node.kind])
+      .addScaledVector(cameraUp, RADIUS[node.kind] * this.pin)
       .project(this.camera);
     const labelY = (-unit.y * 0.5 + 0.5) * height;
     unit.set(node.top.x, 0, node.top.z).project(this.camera);
@@ -590,10 +592,17 @@ export class HoloChart3D {
       : null;
   }
 
-  /** A body's position on the chart (its sphere, up on its pillar), for zooming onto it. */
+  /** A body's real position on the chart, for zooming onto it. */
   bodyOf(id: string): THREE.Vector3 | null {
+    // Its real place, not the marker's lifted top (the lift changes with the zoom).
     const node = this.nodes.get(id);
-    return node ? node.top.clone() : null;
+    return node
+      ? new THREE.Vector3(
+          node.group.position.x,
+          node.height,
+          node.group.position.z,
+        )
+      : null;
   }
 
   /**

@@ -61,12 +61,13 @@ interface Props {
 const FRAME_MS = 33;
 const AUTO_TURN = 0.05; // radians per second
 const PICK_PX = 18;
-const MIN_DISTANCE = 3;
+// True to scale, the moons sit close around their planet: zoom in far.
+const MIN_DISTANCE = 0.3;
 const MAX_DISTANCE = 34;
 const MIN_ELEVATION = 0.12;
 const MAX_ELEVATION = 1.4;
 // Zoomed in closer than this, moons get their names and the chart holds still.
-const CLOSE = 16;
+const CLOSE = 6;
 
 const CockpitHoloMap: React.FC<Props> = ({
   getBodies,
@@ -163,6 +164,10 @@ const CockpitHoloMap: React.FC<Props> = ({
         picks.current = [];
         ctx.font = "600 11px Rajdhani, 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
+        // Where every body is on screen this frame (for the Falcon's label).
+        const seenAt = new Map(
+          bodies.map((b) => [b.id, chart.project(b.id, cssW, cssH)]),
+        );
         for (const body of bodies) {
           const at = chart.project(body.id, cssW, cssH);
           if (!at) continue;
@@ -228,7 +233,17 @@ const CockpitHoloMap: React.FC<Props> = ({
                   ? "STAR DESTROYER"
                   : body.label.toUpperCase(),
               at.x,
-              at.labelY - 6,
+              // In orbit the Falcon sits on its moon: its name goes below, so both read.
+              body.kind === "ship" &&
+                bodies.some((other) => {
+                  const there =
+                    other.id !== body.id ? seenAt.get(other.id) : null;
+                  return (
+                    !!there && Math.hypot(there.x - at.x, there.y - at.y) < 16
+                  );
+                })
+                ? at.y + (at.y - at.labelY) + 14
+                : at.labelY - 6,
             );
             ctx.shadowBlur = 0;
           }
