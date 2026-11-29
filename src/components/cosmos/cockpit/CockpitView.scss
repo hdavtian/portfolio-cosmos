@@ -1164,9 +1164,9 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   width: 220px;
   transition: width 0.35s ease;
 
-  // While a feed is live (targeting or the flight cam), twice the size.
+  // While a feed is live (targeting or the flight cam), 2.5 times the size.
   &:has(.cockpit-targeting.is-live) {
-    width: 440px;
+    width: 550px;
   }
 
   .cockpit-targeting__idle {
