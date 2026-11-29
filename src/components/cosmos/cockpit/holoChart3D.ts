@@ -84,6 +84,14 @@ const R = 10;
 const PIN_REFERENCE_DISTANCE = 13;
 /** Every marker stands the same height above its real place (at the fit view). */
 const LIFT = 0.6;
+/** The picked destination's path: points along its arc, pulses running it, each pulse's trail. */
+const PATH_POINTS = 48;
+const PATH_PULSES = 3;
+const PATH_TRAIL = 7;
+/** One pulse's run from the Falcon to the destination (ms). */
+const PATH_RUN_MS = 1800;
+/** A locate beacon's run (ms), as in the universe's locateFalcon() / locateSD(). */
+const BEACON_MS = 4000;
 /** The height axis runs this far above and below the plane (chart units). */
 const AXIS_HALF = 6;
 /** The dot lattice: this many steps out from its centre, this many layers up and down. */
@@ -140,6 +148,117 @@ export class HoloChart3D {
   private readonly nodes = new Map<string, Node>();
   private readonly route: THREE.Line;
   private routeEnds: [Node, Node] | null = null;
+  /** The picked destination's path: a faint arc and pulses of light running it, again and again. */
+  private readonly path: THREE.Line;
+  private readonly pathPulses: THREE.Points;
+  private pathEnds: [Node, Node] | null = null;
+  private now = 0;
+  /** Locate beacons running: a pillar of light, rings spreading out, a throbbing core. */
+  private beacons: Array<{
+    id: string;
+    start: number;
+    group: THREE.Group;
+    pillar: THREE.Mesh;
+    rings: THREE.Mesh[];
+    core: THREE.Mesh;
+    materials: THREE.MeshBasicMaterial[];
+  }> = [];
+  private readonly beaconGeometry = {
+    pillar: new THREE.CylinderGeometry(0.02, 0.02, 6, 8, 1, true),
+    ring: new THREE.RingGeometry(0.3, 0.315, 64).rotateX(-Math.PI / 2),
+    core: new THREE.SphereGeometry(0.12, 16, 12),
+  };
+
+  /**
+   * The universe's locate beacon, small, on the chart: a pillar of light
+   * through the body, three rings spreading out one after another and a
+   * throbbing core, fading over four seconds while it follows the body.
+   * Returns false when the body isn't on the chart.
+   */
+  locate(id: string, color: THREE.ColorRepresentation): boolean {
+    if (!this.nodes.has(id)) return false;
+    this.beacons = this.beacons.filter((beacon) => {
+      if (beacon.id !== id) return true;
+      this.dropBeacon(beacon);
+      return false;
+    });
+    const make = (opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    const materials: THREE.MeshBasicMaterial[] = [];
+    const group = new THREE.Group();
+    const pillarMaterial = make(0.6);
+    materials.push(pillarMaterial);
+    const pillar = new THREE.Mesh(this.beaconGeometry.pillar, pillarMaterial);
+    const rings = [0, 1, 2].map(() => {
+      const material = make(0.8);
+      materials.push(material);
+      const ring = new THREE.Mesh(this.beaconGeometry.ring, material);
+      group.add(ring);
+      return ring;
+    });
+    const coreMaterial = make(0.9);
+    materials.push(coreMaterial);
+    const core = new THREE.Mesh(this.beaconGeometry.core, coreMaterial);
+    group.add(pillar, core);
+    this.scene.add(group);
+    this.beacons.push({
+      id,
+      start: this.now,
+      group,
+      pillar,
+      rings,
+      core,
+      materials,
+    });
+    return true;
+  }
+
+  private dropBeacon(beacon: (typeof this.beacons)[number]) {
+    this.scene.remove(beacon.group);
+    beacon.materials.forEach((material) => material.dispose());
+  }
+
+  private updateBeacons(k: number) {
+    this.beacons = this.beacons.filter((beacon) => {
+      const elapsed = this.now - beacon.start;
+      const t = elapsed / BEACON_MS;
+      const node = this.nodes.get(beacon.id);
+      if (t >= 1 || !node) {
+        this.dropBeacon(beacon);
+        return false;
+      }
+      // Follows the body; sized like the markers, so it reads at any zoom.
+      beacon.group.position.copy(node.top);
+      beacon.group.scale.setScalar(k);
+      (beacon.pillar.material as THREE.MeshBasicMaterial).opacity =
+        0.6 * (1 - t * t);
+      beacon.pillar.scale.y = 1 + t * 0.5;
+      beacon.rings.forEach((ring, i) => {
+        const delay = i * 400;
+        const rt = Math.max(0, (elapsed - delay) / (BEACON_MS - delay));
+        ring.scale.setScalar(1 + rt * 12);
+        (ring.material as THREE.MeshBasicMaterial).opacity =
+          rt > 0 ? 0.8 * Math.max(0, 1 - rt * rt) : 0;
+      });
+      beacon.core.scale.setScalar(
+        1 + Math.sin(t * Math.PI * 6) * 0.4 * (1 - t),
+      );
+      (beacon.core.material as THREE.MeshBasicMaterial).opacity = 0.9 * (1 - t);
+      return true;
+    });
+  }
+  private readonly pathCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+    new THREE.Vector3(),
+  );
   private readonly geometries = {
     sun: new THREE.SphereGeometry(0.5, 32, 16),
     sunGlow: new THREE.SphereGeometry(0.95, 24, 12),
@@ -238,6 +357,47 @@ export class HoloChart3D {
     this.route.visible = false;
     this.scene.add(this.route);
 
+    this.path = new THREE.Line(
+      new THREE.BufferGeometry().setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(new Float32Array(PATH_POINTS * 3), 3),
+      ),
+      this.material(
+        new THREE.LineBasicMaterial({
+          color: 0xffc85a,
+          transparent: true,
+          opacity: 0.4,
+        }),
+      ),
+    );
+    this.path.frustumCulled = false;
+    this.path.visible = false;
+    const pulseCount = PATH_PULSES * PATH_TRAIL;
+    this.pathPulses = new THREE.Points(
+      new THREE.BufferGeometry()
+        .setAttribute(
+          "position",
+          new THREE.Float32BufferAttribute(new Float32Array(pulseCount * 3), 3),
+        )
+        .setAttribute(
+          "color",
+          new THREE.Float32BufferAttribute(new Float32Array(pulseCount * 3), 3),
+        ),
+      this.material(
+        new THREE.PointsMaterial({
+          size: 6,
+          sizeAttenuation: false,
+          vertexColors: true,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      ),
+    );
+    this.pathPulses.frustumCulled = false;
+    this.pathPulses.visible = false;
+    this.scene.add(this.path, this.pathPulses);
+
     this.buildMarks();
   }
 
@@ -315,7 +475,8 @@ export class HoloChart3D {
     this.gridKey = key;
     const positions: number[] = [];
     const colors: number[] = [];
-    const color = new THREE.Color(CYAN);
+    // Gray, so the lattice reads as background behind the cyan chart.
+    const color = new THREE.Color(0xa4adb8);
     for (let i = -GRID_N; i <= GRID_N; i += 1) {
       for (let k = -GRID_N; k <= GRID_N; k += 1) {
         for (let j = -GRID_LAYERS; j <= GRID_LAYERS; j += 1) {
@@ -509,7 +670,13 @@ export class HoloChart3D {
   }
 
   /** Bring the chart up to date with the system (read live each frame). */
-  sync(bodies: HoloBody[], currentTarget: string | null, now: number) {
+  sync(
+    bodies: HoloBody[],
+    currentTarget: string | null,
+    now: number,
+    picked: string | null = null,
+  ) {
+    this.now = now;
     // One factor for everything, from the planets and destinations (whose
     // distances from the sun don't change, so a zoomed-in chart holds still).
     const far = Math.max(
@@ -574,6 +741,89 @@ export class HoloChart3D {
       this.route.visible && shipNode && targetNode
         ? [shipNode, targetNode]
         : null;
+
+    // The picked destination's path, from the Falcon (not once it's the
+    // course laid in: the course line shows that).
+    const pickedBody = picked
+      ? bodies.find((b) => b.targetId?.toLowerCase() === picked.toLowerCase())
+      : undefined;
+    const pickedNode = pickedBody ? this.nodes.get(pickedBody.id) : undefined;
+    const isCourse =
+      !!pickedBody &&
+      !!target &&
+      pickedBody.id === target.id &&
+      this.route.visible;
+    this.pathEnds =
+      shipNode && pickedNode && pickedNode !== shipNode && !isCourse
+        ? [shipNode, pickedNode]
+        : null;
+    this.path.visible = this.pathEnds !== null;
+    this.pathPulses.visible = this.pathEnds !== null;
+  }
+
+  /** The arc from the Falcon to the picked destination, rising with its length. */
+  private shapePath(k: number) {
+    if (!this.pathEnds) return;
+    const [from, to] = this.pathEnds;
+    const start = this.pathCurve.v0.copy(from.top);
+    const end = this.pathCurve.v2.copy(to.top);
+    const length = start.distanceTo(end);
+    this.pathCurve.v1
+      .copy(start)
+      .add(end)
+      .multiplyScalar(0.5)
+      .add(new THREE.Vector3(0, length * 0.22 + LIFT * k, 0));
+    const line = this.path.geometry.getAttribute(
+      "position",
+    ) as THREE.BufferAttribute;
+    const at = new THREE.Vector3();
+    for (let i = 0; i < PATH_POINTS; i += 1) {
+      this.pathCurve.getPoint(i / (PATH_POINTS - 1), at);
+      line.setXYZ(i, at.x, at.y, at.z);
+    }
+    line.needsUpdate = true;
+    // Pulses run the arc from the Falcon, again and again, each with a trail,
+    // fading in as they leave and out as they arrive.
+    const positions = this.pathPulses.geometry.getAttribute(
+      "position",
+    ) as THREE.BufferAttribute;
+    const colors = this.pathPulses.geometry.getAttribute(
+      "color",
+    ) as THREE.BufferAttribute;
+    const phase = (this.now % PATH_RUN_MS) / PATH_RUN_MS;
+    for (let p = 0; p < PATH_PULSES; p += 1) {
+      const head = (phase + p / PATH_PULSES) % 1;
+      for (let j = 0; j < PATH_TRAIL; j += 1) {
+        const index = p * PATH_TRAIL + j;
+        const t = head - j * 0.018;
+        if (t < 0) {
+          colors.setXYZ(index, 0, 0, 0);
+          continue;
+        }
+        this.pathCurve.getPoint(t, at);
+        positions.setXYZ(index, at.x, at.y, at.z);
+        const b =
+          (1 - j / PATH_TRAIL) * Math.sin(Math.PI * Math.min(1, t)) ** 0.6;
+        colors.setXYZ(index, 1 * b, 0.78 * b, 0.35 * b);
+      }
+    }
+    positions.needsUpdate = true;
+    colors.needsUpdate = true;
+  }
+
+  /** Where the picked destination's distance goes: the top of its arc, on screen. */
+  pathLabelPoint(
+    width: number,
+    height: number,
+  ): { x: number; y: number } | null {
+    if (!this.pathEnds) return null;
+    this.pathCurve.getPoint(0.5, unit);
+    unit.project(this.camera);
+    if (unit.z > 1) return null;
+    return {
+      x: (unit.x * 0.5 + 0.5) * width,
+      y: (-unit.y * 0.5 + 0.5) * height,
+    };
   }
 
   /**
@@ -661,6 +911,8 @@ export class HoloChart3D {
       node.shadow.scale.setScalar((RADIUS[node.kind] / 0.22) * 0.7 * k);
       node.top.set(node.group.position.x, y, node.group.position.z);
     }
+    this.shapePath(k);
+    this.updateBeacons(k);
     // The course line follows the markers it joins.
     if (this.route.visible && this.routeEnds) {
       const [from, to] = this.routeEnds;
@@ -766,6 +1018,9 @@ export class HoloChart3D {
   }
 
   dispose() {
+    this.beacons.forEach((beacon) => this.dropBeacon(beacon));
+    this.beacons = [];
+    Object.values(this.beaconGeometry).forEach((geometry) => geometry.dispose());
     // Geometry and materials are the chart's own; textures belong to the
     // moons, and the vessels' copies share the real models' geometry.
     const borrowed = new Set<THREE.Object3D>();

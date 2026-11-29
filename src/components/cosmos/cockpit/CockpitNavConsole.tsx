@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import CockpitHud from "./CockpitHud";
 import CockpitHoloMap, { type HoloBody } from "./CockpitHoloMap";
 
@@ -63,6 +63,27 @@ const CockpitNavConsole: React.FC<Props> = ({
     !isNavigating &&
     currentTarget?.toLowerCase() === picked.id.toLowerCase();
 
+  // The picked destination's distance from the Falcon, kept current.
+  const [distance, setDistance] = useState<number | null>(null);
+  useEffect(() => {
+    if (!picked || !getBodies) return;
+    const measure = () => {
+      const bodies = getBodies();
+      const ship = bodies.find((b) => b.kind === "ship");
+      const there = bodies.find(
+        (b) => b.targetId?.toLowerCase() === picked.id.toLowerCase(),
+      );
+      setDistance(
+        ship && there
+          ? Math.hypot(there.x - ship.x, there.y - ship.y, there.z - ship.z)
+          : null,
+      );
+    };
+    measure();
+    const timer = window.setInterval(measure, 250);
+    return () => window.clearInterval(timer);
+  }, [picked, getBodies]);
+
   const engage = () => {
     if (!picked) return;
     onNavigate(picked.id, picked.type);
@@ -115,6 +136,12 @@ const CockpitNavConsole: React.FC<Props> = ({
             {picked ? (
               <>
                 <div className="cockpit-nav__dest-name">{pickedLabel}</div>
+                {distance !== null && (
+                  <div className="cockpit-nav__dest-distance">
+                    <i>DIST</i>
+                    {Math.round(distance).toLocaleString("en-US")}u
+                  </div>
+                )}
                 <div className="cockpit-nav__dest-sub">
                   {pickedParent
                     ? `Moon of ${pickedParent.label}`

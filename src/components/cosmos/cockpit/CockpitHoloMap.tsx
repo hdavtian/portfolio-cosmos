@@ -100,6 +100,13 @@ const CockpitHoloMap: React.FC<Props> = ({
     Array<{ x: number; y: number; id: string; body: HoloBody }>
   >([]);
   const chartRef = useRef<HoloChart3D | null>(null);
+  // A glide of the view onto a located vessel, and a note when there's none to find.
+  const glide = useRef<{
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    start: number;
+  } | null>(null);
+  const note = useRef<{ text: string; until: number } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -121,6 +128,13 @@ const CockpitHoloMap: React.FC<Props> = ({
         lastTime = now;
         const v = view.current;
         const p = pointer.current;
+        // Gliding onto a located vessel (eased, 700ms).
+        const g = glide.current;
+        if (g) {
+          const t = Math.min(1, (now - g.start) / 700);
+          v.target.lerpVectors(g.from, g.to, t * t * (3 - 2 * t));
+          if (t >= 1) glide.current = null;
+        }
         if (!p.dragging && !p.over && v.distance > CLOSE)
           v.azimuth += AUTO_TURN * dt;
 
@@ -134,7 +148,7 @@ const CockpitHoloMap: React.FC<Props> = ({
           pickedTarget: picked,
         } = latest.current;
         const bodies = bodiesNow();
-        chart.sync(bodies, target, now);
+        chart.sync(bodies, target, now, picked);
         chart.setView(v, w / h);
         const source = chart.renderCorner(renderer, w, h);
         if (canvas.width !== source.sw || canvas.height !== source.sh) {
@@ -168,6 +182,35 @@ const CockpitHoloMap: React.FC<Props> = ({
         ctx.fillStyle = "rgba(130, 225, 255, 0.55)";
         for (const mark of chart.bearingLabels(cssW, cssH))
           ctx.fillText(`${mark.text}°`, mark.x, mark.y + 4);
+        // A note from the locate buttons, when there was nothing to find.
+        if (note.current && now < note.current.until) {
+          ctx.font = "700 12px Rajdhani, 'Segoe UI', sans-serif";
+          ctx.fillStyle = "rgba(255, 140, 120, 0.95)";
+          ctx.fillText(note.current.text, cssW / 2, 22);
+        }
+        // The picked destination's distance, over its path.
+        const shipBody = bodies.find((b) => b.kind === "ship");
+        const pickedBody = pickedId
+          ? bodies.find((b) => b.targetId?.toLowerCase() === pickedId)
+          : undefined;
+        const pathAt = chart.pathLabelPoint(cssW, cssH);
+        if (shipBody && pickedBody && pathAt) {
+          const d = Math.hypot(
+            pickedBody.x - shipBody.x,
+            pickedBody.y - shipBody.y,
+            pickedBody.z - shipBody.z,
+          );
+          ctx.font = "700 12px Rajdhani, 'Segoe UI', sans-serif";
+          ctx.fillStyle = "rgba(255, 210, 120, 0.95)";
+          ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
+          ctx.shadowBlur = 4;
+          ctx.fillText(
+            `${Math.round(d).toLocaleString("en-US")}u`,
+            pathAt.x,
+            pathAt.y - 8,
+          );
+          ctx.shadowBlur = 0;
+        }
         ctx.font = "600 11px Rajdhani, 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
         // Where every body is on screen this frame (for the Falcon's label).
@@ -319,6 +362,30 @@ const CockpitHoloMap: React.FC<Props> = ({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, []);
 
+  /** The universe's locate effect, on the chart: a beacon on the vessel and the view glides to it. */
+  const locate = (id: string, color: number, name: string) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    if (!chart.locate(id, color)) {
+      note.current = {
+        text: `${name.toUpperCase()} NOT IN THE SYSTEM`,
+        until: performance.now() + 2200,
+      };
+      return;
+    }
+    const at = chart.bodyOf(id);
+    if (at) {
+      glide.current = {
+        from: view.current.target.clone(),
+        to: at,
+        start: performance.now(),
+      };
+      // Close enough to see it, never pulled back out.
+      view.current.distance = Math.min(view.current.distance, 8);
+    }
+    pointer.current.over = true;
+  };
+
   const zoomButton = (factor: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -394,6 +461,26 @@ const CockpitHoloMap: React.FC<Props> = ({
           pointer.current.hover = null;
         }}
       />
+      <div className="cockpit-holomap__locate">
+        <button
+          type="button"
+          className="is-falcon"
+          title="Locate the Falcon"
+          aria-label="Locate the Falcon"
+          onClick={() => locate("ship", 0x4499ff, "Falcon")}
+        >
+          ⌖ Falcon
+        </button>
+        <button
+          type="button"
+          className="is-destroyer"
+          title="Locate the Star Destroyer"
+          aria-label="Locate the Star Destroyer"
+          onClick={() => locate("star-destroyer", 0xff4422, "Star Destroyer")}
+        >
+          ⌖ Destroyer
+        </button>
+      </div>
       <div className="cockpit-holomap__zoom">
         <button
           type="button"
