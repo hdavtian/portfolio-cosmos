@@ -157,7 +157,7 @@ export class HoloChart3D {
   private now = 0;
   /** Locate beacons running: a pillar of light, rings spreading out, a throbbing core. */
   /**
-   * The sensor ping: a faint glassy shell expanding from the Falcon, and the
+   * The sensor ping: a faint glassy shell expanding from the sun, and the
    * ring where it crosses the plane, so a chart held still still reads as live.
    */
   private readonly pingShell: THREE.Mesh;
@@ -166,9 +166,13 @@ export class HoloChart3D {
   private pingReach = 1;
 
   /** Send a ping out from the Falcon, reaching about as far as the view shows. */
-  ping(viewDistance: number) {
+  /**
+   * Send a ping out from the sun, the radar's centre, reaching past what the
+   * view shows (however far from the sun the view is looking).
+   */
+  ping(viewDistance: number, viewTarget: THREE.Vector3) {
     this.pingStart = this.now;
-    this.pingReach = viewDistance * 0.9;
+    this.pingReach = viewTarget.length() + viewDistance * 0.55;
   }
 
   private updatePing() {
@@ -177,15 +181,15 @@ export class HoloChart3D {
     this.pingShell.visible = live;
     this.pingRing.visible = live;
     if (!live) return;
-    const ship = this.nodes.get("ship");
-    const origin = ship ? ship.top : unit.set(0, 0, 0);
+    // From the sun, the radar's centre.
+    const origin = unit.set(0, 0, 0);
     const eased = 1 - (1 - t) ** 2;
     const radius = Math.max(1e-3, eased * this.pingReach);
     const fade = (1 - t) ** 1.5;
     this.pingShell.position.copy(origin);
     this.pingShell.scale.setScalar(radius);
     (this.pingShell.material as THREE.ShaderMaterial).uniforms.uOpacity.value =
-      0.45 * fade;
+      0.18 * fade;
     this.pingRing.position.set(origin.x, 0.003, origin.z);
     // Where the shell meets the plane.
     const across = Math.sqrt(
@@ -193,7 +197,7 @@ export class HoloChart3D {
     );
     this.pingRing.visible = across > 1e-3;
     this.pingRing.scale.setScalar(Math.max(1e-3, across));
-    (this.pingRing.material as THREE.MeshBasicMaterial).opacity = 0.35 * fade;
+    (this.pingRing.material as THREE.MeshBasicMaterial).opacity = 0.14 * fade;
   }
 
   private beacons: Array<{

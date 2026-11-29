@@ -66,6 +66,11 @@ interface Props {
     onToggle: () => void;
     describe: () => string;
   };
+  /**
+   * The navicomputer zoomed in and in your hands: no idle turning, and the
+   * sensor ping from the start. (Its wall screen turns idly and doesn't ping.)
+   */
+  active?: boolean;
 }
 
 /** The patrol switch on the chart, with what the Destroyer is up to. */
@@ -132,6 +137,7 @@ const CockpitHoloMap: React.FC<Props> = ({
   pickedTarget,
   onPick,
   destroyerPatrol,
+  active = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Kept in refs so the drawing reads the latest without restarting.
@@ -157,7 +163,7 @@ const CockpitHoloMap: React.FC<Props> = ({
     mode: "orbit" as "orbit" | "pan",
     button: 0,
     /** Touched at all this visit: the idle turning stops for good. */
-    touched: false,
+    touched: active,
   });
   // Held controls: jog bars (-1..1 per axis) and turn buttons (radians a second).
   const jog = useRef({ x: 0, y: 0, z: 0 });
@@ -239,7 +245,7 @@ const CockpitHoloMap: React.FC<Props> = ({
         // Once in your hands (the idle turning stopped), a faint sensor ping
         // every few seconds, so a chart held still still reads as live.
         if (p.touched && now - lastPing >= PING_EVERY_MS) {
-          chart.ping(v.distance);
+          chart.ping(v.distance, v.target);
           lastPing = now;
         }
         // Idle, the chart turns slowly, until it's first touched.

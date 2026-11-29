@@ -546,7 +546,13 @@ const CockpitView: React.FC<Props> = ({
 
         {/* The navicomputer, live over the right wall's zoomed monitor. */}
         {view === "navmonitor" && !moving && navConsole && (
-          <CockpitNavConsole {...navConsole} picked={navPick} onPick={setNavPick} style={onScreen(NAV_MONITOR_SCREEN, at)} />
+          <CockpitNavConsole
+            {...navConsole}
+            active
+            picked={navPick}
+            onPick={setNavPick}
+            style={onScreen(NAV_MONITOR_SCREEN, at)}
+          />
         )}
 
         {/* The monitor's screen, live HTML over the zoomed painting so it stays sharp. */}

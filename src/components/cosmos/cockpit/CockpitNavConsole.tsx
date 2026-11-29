@@ -44,6 +44,8 @@ interface Props extends NavConsoleProps {
   /** The destination picked on the chart, waiting for Engage. */
   picked: NavPick | null;
   onPick: (pick: NavPick | null) => void;
+  /** Zoomed in and in your hands (not the wall screen). */
+  active?: boolean;
 }
 
 const CockpitNavConsole: React.FC<Props> = ({
@@ -55,6 +57,7 @@ const CockpitNavConsole: React.FC<Props> = ({
   getBodies,
   targeting,
   destroyerPatrol,
+  active = false,
   picked,
   onPick,
 }) => {
@@ -123,6 +126,7 @@ const CockpitNavConsole: React.FC<Props> = ({
               pickedTarget={picked?.id ?? null}
               onPick={(id, type) => onPick({ id, type })}
               destroyerPatrol={destroyerPatrol}
+              active={active}
             />
           ) : (
             <p className="cockpit-nav__placeholder">
