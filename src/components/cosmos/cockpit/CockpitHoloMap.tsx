@@ -751,8 +751,8 @@ const CockpitHoloMap: React.FC<Props> = ({
         </button>
         <button
           type="button"
-          aria-label="Show the whole system"
-          title="Show the whole system"
+          aria-label="Reset: back to the whole system"
+          title="Reset: back to the whole system"
           onClick={() => zoomButton(0)}
         >
           &#x2922;

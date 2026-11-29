@@ -216,11 +216,11 @@ const CockpitChartControls: React.FC<Props> = ({
         ))}
         <button
           type="button"
+          className="is-reset"
           onClick={onFit}
-          title="Show the whole system"
-          aria-label="Show the whole system"
+          title="Reset: back to the whole system"
         >
-          ⤢
+          Reset
         </button>
       </div>
       {help && (
@@ -256,8 +256,8 @@ const CockpitChartControls: React.FC<Props> = ({
               faces 000°.
             </li>
             <li>
-              <b>Top / Front / Right / Persp</b>: standard views; <b>⤢</b> shows
-              the whole system.
+              <b>Top / Front / Right / Persp</b>: standard views; <b>Reset</b>{" "}
+              goes back to the whole system.
             </li>
           </ul>
         </div>

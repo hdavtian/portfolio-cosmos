@@ -250,8 +250,10 @@ export const SD_LIGHTSPEED_ARRIVAL = 400;     // arrived near target system
 export const SD_JUMP_TURN_RATE = 0.3;
 
 // Hyperspace cone visual effect
-export const SD_CONE_LENGTH = 500;            // length of projected light cone
-export const SD_CONE_RADIUS = 30;             // base radius (near ship)
+// Sized to the ship at its true size (~8.4 units long): the wake runs ~16
+// hull lengths ahead and opens to ~2 hull lengths across.
+export const SD_CONE_LENGTH = 140;            // length of the light-speed wake
+export const SD_CONE_RADIUS = 9;              // its radius at the far end
 export const SD_CONE_FADE_IN_SECS = 3;        // fade in during turn phase
 export const SD_CONE_FADE_OUT_SECS = 3;       // fade out after entering hyperspace
 export const SD_CONE_MAX_OPACITY = 0.25;      // peak opacity (faint but visible)

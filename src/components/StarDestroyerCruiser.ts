@@ -141,7 +141,9 @@ export class StarDestroyerCruiser {
 
   // Hyperspace cone.
   private jumpCone: THREE.Mesh | null = null;
-  private jumpConeMat: THREE.MeshBasicMaterial | null = null;
+  private jumpConeMat: THREE.Material | null = null;
+  /** The wake's flow: its streaks run faster as the jump comes. */
+  private wakeTime = 0;
   private coneTimer = 0;
   private coneFading = false;
   private coneFadeTimer = 0;
@@ -178,7 +180,7 @@ export class StarDestroyerCruiser {
   /** Attach the hyperspace cone mesh (created externally at scene scale). */
   public setJumpCone(cone: THREE.Mesh): void {
     this.jumpCone = cone;
-    this.jumpConeMat = cone.material as THREE.MeshBasicMaterial;
+    this.jumpConeMat = cone.material as THREE.Material;
     cone.visible = false;
   }
 
@@ -719,6 +721,19 @@ export class StarDestroyerCruiser {
   }
 
   /** The hyperspace cone: fades in while it aligns, peaks at the jump, fades out. */
+  /** The wake's strength (it's a shader: the uniform; else the material's opacity). */
+  private setWakeOpacity(value: number): void {
+    const material = this.jumpConeMat as THREE.ShaderMaterial | null;
+    if (!material) return;
+    if (material.uniforms?.uOpacity) material.uniforms.uOpacity.value = value;
+    else material.opacity = value;
+  }
+
+  /**
+   * The light-speed wake ahead of the ship: gathers while it aligns, peaks at
+   * the jump, fades out. Its streaks flow toward the destination, faster as
+   * the jump comes.
+   */
   private updateJumpCone(dt: number): void {
     if (!this.jumpCone || !this.jumpConeMat) return;
     const aligning =
@@ -726,24 +741,33 @@ export class StarDestroyerCruiser {
       (this.state === "leaving" && this.leaveTimer < 1.2);
     const jumping = this.state === "jump" || this.state === "leaving";
     if (aligning) {
-      this.jumpConeMat.opacity =
+      this.setWakeOpacity(
         Math.min(this.coneTimer / SD_CONE_FADE_IN_SECS, 1) *
-        SD_CONE_MAX_OPACITY;
+          SD_CONE_MAX_OPACITY,
+      );
       this.jumpCone.visible = true;
     } else if (jumping && !this.coneFading) {
-      this.jumpConeMat.opacity = SD_CONE_MAX_OPACITY;
+      this.setWakeOpacity(SD_CONE_MAX_OPACITY);
       this.jumpCone.visible = true;
     } else if (this.coneFading) {
       this.coneFadeTimer += dt;
       const left = 1 - Math.min(this.coneFadeTimer / SD_CONE_FADE_OUT_SECS, 1);
-      this.jumpConeMat.opacity = left * SD_CONE_MAX_OPACITY;
+      this.setWakeOpacity(left * SD_CONE_MAX_OPACITY);
       this.jumpCone.visible = left > 0.01;
       if (left <= 0.01) this.coneFading = false;
     } else {
       this.jumpCone.visible = false;
-      this.jumpConeMat.opacity = 0;
+      this.setWakeOpacity(0);
       return;
     }
+    // The flow: slow while it gathers, rushing once it jumps.
+    const rush =
+      jumping && this.state !== "align"
+        ? 1 + 3 * Math.min(this.speed / LIGHTSPEED, 1)
+        : 1;
+    this.wakeTime += dt * rush;
+    const material = this.jumpConeMat as THREE.ShaderMaterial;
+    if (material.uniforms?.uTime) material.uniforms.uTime.value = this.wakeTime;
     if (this.jumpCone.visible) {
       this.jumpCone.position.copy(this.mesh.position);
       const ahead =

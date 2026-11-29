@@ -19298,29 +19298,74 @@ export default function ResumeSpace3D({
         // and the wide base extends along +Z toward the destination.
         coneGeo.translate(0, 0, SD_CONE_LENGTH / 2);
 
-        // Per-vertex alpha: bright at the apex (ship), fading toward base (destination)
-        const posAttr = coneGeo.getAttribute("position");
-        const colors = new Float32Array(posAttr.count * 4);
-        for (let i = 0; i < posAttr.count; i++) {
-          const z = posAttr.getZ(i);
-          // z ranges from 0 (apex/ship) to SD_CONE_LENGTH (base/destination)
-          const t = z / SD_CONE_LENGTH; // 0 at ship, 1 at destination
-          const alpha = 1 - t * t; // quadratic falloff — depletes toward destination
-          colors[i * 4] = 0.3 + 0.4 * (1 - t); // R: blue-white at base
-          colors[i * 4 + 1] = 0.5 + 0.3 * (1 - t); // G
-          colors[i * 4 + 2] = 1.0; // B: always blue
-          colors[i * 4 + 3] = alpha;
-        }
-        coneGeo.setAttribute("color", new THREE.BufferAttribute(colors, 4));
-
-        const coneMat = new THREE.MeshBasicMaterial({
-          color: 0x88bbff,
+        // HD-16: the wake is moving light, not a lit cone: fine streaks drawn
+        // from shifting noise flow along it toward the destination (faster as
+        // the jump comes; the patrol drives uTime), its outline brighter like
+        // glowing gas, coming out of the ship softly and thinning to nothing
+        // at the far end.
+        const coneMat = new THREE.ShaderMaterial({
+          uniforms: {
+            uOpacity: { value: 0 },
+            uTime: { value: 0 },
+            uLength: { value: SD_CONE_LENGTH },
+            uColor: { value: new THREE.Color(0x9cc8ff) },
+            uCore: { value: new THREE.Color(0xe8f3ff) },
+          },
+          vertexShader: `
+            #include <common>
+            #include <logdepthbuf_pars_vertex>
+            uniform float uLength;
+            varying float vAlong;
+            varying float vAround;
+            varying vec3 vNormal;
+            varying vec3 vView;
+            void main() {
+              vAlong = clamp(position.z / uLength, 0.0, 1.0);
+              vAround = uv.x;
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vNormal = normalize(normalMatrix * normal);
+              vView = normalize(-mv.xyz);
+              gl_Position = projectionMatrix * mv;
+              #include <logdepthbuf_vertex>
+            }`,
+          fragmentShader: `
+            #include <common>
+            #include <logdepthbuf_pars_fragment>
+            uniform float uOpacity;
+            uniform float uTime;
+            uniform vec3 uColor;
+            uniform vec3 uCore;
+            varying float vAlong;
+            varying float vAround;
+            varying vec3 vNormal;
+            varying vec3 vView;
+            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+            float noise(vec2 p) {
+              vec2 i = floor(p);
+              vec2 f = fract(p);
+              vec2 u = f * f * (3.0 - 2.0 * f);
+              return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+                         mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+            }
+            void main() {
+              #include <logdepthbuf_fragment>
+              // Streaks: thin around, long along, flowing out from the ship.
+              float flow = vAlong * 3.0 - uTime * 1.4;
+              float streaks = noise(vec2(vAround * 64.0, flow));
+              streaks = pow(streaks, 6.0) * 1.1;
+              float wisps = noise(vec2(vAround * 9.0 + uTime * 0.15, vAlong * 1.5 - uTime * 0.5));
+              // Glowing gas: brighter where seen edge-on.
+              float edge = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.0);
+              // Out of the ship softly, thinning to nothing far out.
+              float along = smoothstep(0.0, 0.08, vAlong) * pow(1.0 - vAlong, 1.6);
+              float light = min(1.0, (edge * (0.18 + 0.32 * wisps) + streaks) * along);
+              vec3 color = mix(uColor, uCore, clamp(streaks, 0.0, 1.0));
+              gl_FragColor = vec4(color * light, light * uOpacity);
+            }`,
           transparent: true,
-          opacity: 0,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
           depthWrite: false,
-          vertexColors: true,
         });
         const jumpCone = new THREE.Mesh(coneGeo, coneMat);
         jumpCone.visible = false;

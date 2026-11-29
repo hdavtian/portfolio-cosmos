@@ -1023,9 +1023,9 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
-  button:last-child {
-    flex: 0 0 24px;
-    font-size: 12px;
+  button.is-reset {
+    flex: 0 0 auto;
+    padding: 0 7px;
   }
 }
 
