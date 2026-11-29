@@ -26256,6 +26256,10 @@ export default function ResumeSpace3D({
                 flightPhase={dashcamPhase}
                 travelPhase={navigationTravelPhase}
                 getFlightCam={getFlightCam}
+                destinationLabel={
+                  navigationTargets.find((t) => t.id.toLowerCase() === (navCurrentTargetResolved ?? "").toLowerCase())
+                    ?.label ?? null
+                }
               />
             ),
           }}
