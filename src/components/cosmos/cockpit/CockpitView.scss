@@ -2145,3 +2145,199 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     }
   }
 }
+
+// HD-16: lightning past the Falcon. The cockpit's screens take static for a
+// moment: rolling, broken scan lines over a dim gray snow, fading in and out
+// once (no bright flashing).
+.cockpit--interference .cockpit-surface::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(210, 225, 255, 0.32) 0 2px, transparent 2px 5px),
+    repeating-linear-gradient(90deg, rgba(170, 190, 230, 0.18) 0 1px, transparent 1px 3px),
+    rgba(40, 48, 66, 0.6);
+  mix-blend-mode: screen;
+  animation:
+    cockpit-static-roll 0.35s steps(5) infinite,
+    cockpit-static-fade 1.6s ease-out forwards;
+}
+
+@keyframes cockpit-static-roll {
+  from {
+    background-position: 0 0, 0 0, 0 0;
+  }
+  to {
+    background-position: 0 -40px, 9px 0, 0 0;
+  }
+}
+
+@keyframes cockpit-static-fade {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit--interference .cockpit-surface::before {
+    animation: cockpit-static-fade 1.6s ease-out forwards;
+  }
+}
+
+// HD-16: something to do to what's on the viewer (Mjolnir: try to lift it).
+.cockpit-viewer__action {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+
+  button {
+    padding: 5px 12px;
+    border: 1px solid rgba(200, 185, 255, 0.55);
+    border-radius: 3px;
+    background: rgba(10, 8, 24, 0.85);
+    color: #d9ceff;
+    font: 700 13px/1 var(--font-hud, "Rajdhani", sans-serif);
+    letter-spacing: 0.08em;
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      outline: none;
+      background: rgba(200, 185, 255, 0.22);
+      color: #fff;
+    }
+  }
+
+  span {
+    color: #e6deff;
+    font: 600 14px/1.2 var(--font-hud, "Rajdhani", sans-serif);
+    letter-spacing: 0.06em;
+    text-shadow: 0 0 6px rgba(150, 120, 255, 0.8);
+  }
+}
+
+// The same strike: the console's lights stutter for a moment (dimming, not flashing).
+.cockpit--interference .cockpit-light,
+.cockpit--interference .cockpit-backlight {
+  animation: cockpit-light-stutter 1.6s steps(1) forwards;
+}
+
+@keyframes cockpit-light-stutter {
+  0%,
+  22%,
+  48% {
+    opacity: 0.25;
+  }
+  12%,
+  34%,
+  70%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit--interference .cockpit-light,
+  .cockpit--interference .cockpit-backlight {
+    animation: none;
+  }
+}
+
+// HD-16: close up on any screen, the way back is the bottom edge: a low
+// strip, lit on hover, its arrow pointing down (the sides belong to the
+// screen beside, which is clickable).
+.cockpit-back {
+  position: absolute;
+  left: 18vw;
+  right: 18vw;
+  bottom: 18px;
+  z-index: 2;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: #bfefff;
+  font: 700 12px $hud;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.45s;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: linear-gradient(0deg, rgba(90, 210, 255, 0.24), rgba(90, 210, 255, 0));
+  }
+}
+
+.cockpit-back__sign {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 14px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 12px;
+  background: rgba(3, 12, 20, 0.5);
+  opacity: 0.45;
+  backdrop-filter: blur(4px);
+  transition:
+    opacity 0.35s,
+    background 0.35s,
+    box-shadow 0.35s;
+
+  svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+
+  .cockpit-back:hover &,
+  .cockpit-back:focus-visible & {
+    opacity: 1;
+    background: rgba(3, 12, 20, 0.82);
+    box-shadow: 0 0 26px rgba(90, 210, 255, 0.45);
+  }
+
+  .cockpit-back:hover & svg {
+    animation: cockpit-nudge-down 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes cockpit-nudge-down {
+  50% {
+    transform: translateY(4px);
+  }
+}
+
+.cockpit--moving .cockpit-back {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-back:hover .cockpit-back__sign svg {
+    animation: none;
+  }
+}

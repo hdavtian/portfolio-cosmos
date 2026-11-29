@@ -16,8 +16,13 @@ interface Props {
 
 const SWEEP = 1.4; // radians per second
 const FRAME_MS = 40;
-/** The Destroyer this close (world units) is a contact: red, named, the screen pulsing. */
-const CONTACT_RANGE = 400;
+/** A vessel this close (world units) is a contact: in its color, named, the screen pulsing. */
+export const CONTACT_RANGE = 400;
+/** What can be a contact, and how it shows (r, g, b). */
+const CONTACTS: Record<string, { name: string; rgb: string }> = {
+  destroyer: { name: "STAR DESTROYER", rgb: "255, 90, 70" },
+  mjolnir: { name: "UNIDENTIFIED · MJOLNIR", rgb: "200, 180, 255" },
+};
 
 const CockpitScanner: React.FC<Props> = ({ getBodies, getHeading }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -82,10 +87,21 @@ const CockpitScanner: React.FC<Props> = ({ getBodies, getHeading }) => {
       // Blips around the ship.
       const bodies = latest.current.getBodies();
       const ship = bodies.find((body) => body.kind === "ship");
-      const destroyer = bodies.find((body) => body.kind === "destroyer");
-      const contact =
-        ship && destroyer ? Math.hypot(destroyer.x - ship.x, destroyer.y - ship.y, destroyer.z - ship.z) : Infinity;
-      const alert = contact < CONTACT_RANGE;
+      // The nearest contact in range, if any.
+      let contact = Infinity;
+      let contactKind: string | null = null;
+      const inRange = new Set<string>();
+      for (const body of bodies) {
+        if (!ship || !CONTACTS[body.kind]) continue;
+        const d = Math.hypot(body.x - ship.x, body.y - ship.y, body.z - ship.z);
+        if (d >= CONTACT_RANGE) continue;
+        inRange.add(body.kind);
+        if (d < contact) {
+          contact = d;
+          contactKind = body.kind;
+        }
+      }
+      const alert = contactKind !== null;
       if (ship) {
         const heading = latest.current.getHeading?.() ?? 0;
         const others = bodies.filter((body) => body.kind !== "ship");
@@ -106,9 +122,9 @@ const CockpitScanner: React.FC<Props> = ({ getBodies, getHeading }) => {
           const screenAngle = (Math.atan2(by - cy, bx - cx) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
           const since = (sweep - screenAngle + Math.PI * 2) % (Math.PI * 2);
           const glow = 0.25 + 0.75 * Math.max(0, 1 - since / (Math.PI * 1.4));
-          const hostile = alert && body.kind === "destroyer";
-          ctx.fillStyle = hostile ? `rgba(255, 90, 70, ${0.55 + 0.45 * glow})` : `rgba(120, 255, 170, ${glow})`;
-          ctx.shadowColor = hostile ? "rgba(255, 70, 50, 0.95)" : "rgba(80, 255, 140, 0.9)";
+          const marked = inRange.has(body.kind) ? CONTACTS[body.kind] : null;
+          ctx.fillStyle = marked ? `rgba(${marked.rgb}, ${0.55 + 0.45 * glow})` : `rgba(120, 255, 170, ${glow})`;
+          ctx.shadowColor = marked ? `rgba(${marked.rgb}, 0.95)` : "rgba(80, 255, 140, 0.9)";
           ctx.shadowBlur = 6 * glow;
           ctx.beginPath();
           ctx.arc(bx, by, body.kind === "moon" ? 2 : 3.2, 0, Math.PI * 2);
@@ -131,16 +147,17 @@ const CockpitScanner: React.FC<Props> = ({ getBodies, getHeading }) => {
       ctx.textAlign = "left";
       ctx.fillText("PROXIMITY", 10, 16);
 
-      // A contact: the Destroyer close by. Named, its range, the edge pulsing.
-      if (alert) {
+      // A contact close by: named, its range, the edge pulsing in its color.
+      if (alert && contactKind) {
+        const { name, rgb } = CONTACTS[contactKind];
         const pulse = 0.5 + 0.5 * Math.sin(((now - started) / 1000) * Math.PI * 2 * 0.8);
-        ctx.strokeStyle = `rgba(255, 80, 60, ${0.35 + 0.5 * pulse})`;
+        ctx.strokeStyle = `rgba(${rgb}, ${0.35 + 0.5 * pulse})`;
         ctx.lineWidth = 4;
         ctx.strokeRect(2, 2, w - 4, h - 4);
-        ctx.fillStyle = `rgba(255, 120, 100, ${0.75 + 0.25 * pulse})`;
+        ctx.fillStyle = `rgba(${rgb}, ${0.75 + 0.25 * pulse})`;
         ctx.font = "700 12px Rajdhani, sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("CONTACT · STAR DESTROYER", w / 2, h - 30);
+        ctx.fillText(`CONTACT · ${name}`, w / 2, h - 30);
         ctx.font = "600 11px Rajdhani, sans-serif";
         ctx.fillText(`${Math.round(contact).toLocaleString("en-US")}u`, w / 2, h - 15);
       }

@@ -6,8 +6,9 @@ import type { HoloBody } from "./CockpitHoloMap";
  * HD-16: the ship's log as the cockpit shows it. The universe's own log is
  * mostly for developers (camera traces, debug channels, tool calls), so only
  * its flight events come through; the cockpit adds what it sees itself: the
- * Star Destroyer's patrol, moving from one thing to the next, and contacts
- * (the Destroyer close by, then gone). Kept for the whole visit, so it
+ * Star Destroyer's patrol, moving from one thing to the next, contacts (the
+ * Destroyer or Mjolnir close by, then gone), and what Mjolnir does while
+ * it's near. Kept for the whole visit, so it
  * records while you look elsewhere.
  */
 
@@ -28,9 +29,13 @@ const FLIGHT_EVENTS: Array<[RegExp, CockpitLogEntry["kind"]]> = [
   [/^Systems online/, "system"],
 ];
 
-/** Within this (world units) the Destroyer is a contact; it's lost past the second. */
+/** Within this (world units) a vessel is a contact; it's lost past the second. */
 const CONTACT_RANGE = 400;
 const CONTACT_LOST = 460;
+const CONTACT_NAMES: Partial<Record<HoloBody["kind"], string>> = {
+  destroyer: "Star Destroyer",
+  mjolnir: "unidentified object (Mjolnir)",
+};
 const MAX_ENTRIES = 200;
 
 const clock = () =>
@@ -40,8 +45,10 @@ export function useCockpitLog(options: {
   shipLogs?: ShipLogLike[];
   patrol?: { on: boolean; describe: () => string };
   getBodies?: () => HoloBody[];
+  /** Mjolnir: what it's doing (logged while it's near). */
+  mjolnir?: { describe: () => string };
 }) {
-  const { shipLogs, patrol, getBodies } = options;
+  const { shipLogs, patrol, getBodies, mjolnir } = options;
   const [entries, setEntries] = useState<CockpitLogEntry[]>([]);
   const nextId = useRef(1);
   const seenShipLog = useRef(new Set<number>());
@@ -74,15 +81,16 @@ export function useCockpitLog(options: {
     }
     wasOn.current = patrolOn;
   }, [patrolOn]);
-  const latest = useRef({ patrol, getBodies });
+  const latest = useRef({ patrol, getBodies, mjolnir });
   useEffect(() => {
-    latest.current = { patrol, getBodies };
+    latest.current = { patrol, getBodies, mjolnir };
   });
   useEffect(() => {
     let lastDoing = "";
-    let inContact = false;
+    let lastHammer = "";
+    const inContact = new Set<string>();
     const timer = window.setInterval(() => {
-      const { patrol: p, getBodies: bodiesNow } = latest.current;
+      const { patrol: p, getBodies: bodiesNow, mjolnir: hammer } = latest.current;
       if (p?.on) {
         const doing = p.describe();
         if (doing && doing !== lastDoing && doing !== "Patrol off" && doing !== "Starting patrol") {
@@ -94,19 +102,29 @@ export function useCockpitLog(options: {
       }
       const bodies = bodiesNow?.() ?? [];
       const ship = bodies.find((body) => body.kind === "ship");
-      const destroyer = bodies.find((body) => body.kind === "destroyer");
-      const distance =
-        ship && destroyer ? Math.hypot(destroyer.x - ship.x, destroyer.y - ship.y, destroyer.z - ship.z) : Infinity;
-      if (!inContact && distance < CONTACT_RANGE) {
-        inContact = true;
-        addRef.current(`Contact: Star Destroyer at ${Math.round(distance).toLocaleString("en-US")}u`, "contact");
-      } else if (inContact && distance > CONTACT_LOST) {
-        inContact = false;
-        addRef.current("Contact lost: Star Destroyer", "contact");
+      for (const [kind, name] of Object.entries(CONTACT_NAMES) as Array<[HoloBody["kind"], string]>) {
+        const vessel = bodies.find((body) => body.kind === kind);
+        const distance =
+          ship && vessel ? Math.hypot(vessel.x - ship.x, vessel.y - ship.y, vessel.z - ship.z) : Infinity;
+        if (!inContact.has(kind) && distance < CONTACT_RANGE) {
+          inContact.add(kind);
+          addRef.current(`Contact: ${name} at ${Math.round(distance).toLocaleString("en-US")}u`, "contact");
+        } else if (inContact.has(kind) && distance > CONTACT_LOST) {
+          inContact.delete(kind);
+          addRef.current(`Contact lost: ${name}`, "contact");
+        }
+      }
+      // Mjolnir's moves, while it's near enough to see.
+      if (hammer && inContact.has("mjolnir")) {
+        const doing = hammer.describe();
+        if (doing !== lastHammer && doing !== "Wandering") addRef.current(`Mjolnir: ${doing}`, "contact");
+        lastHammer = doing;
+      } else {
+        lastHammer = "";
       }
     }, 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  return entries;
+  return { entries, add: (text: string, kind: CockpitLogEntry["kind"]) => addRef.current(text, kind) };
 }
