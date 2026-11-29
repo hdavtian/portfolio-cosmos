@@ -26326,6 +26326,7 @@ export default function ResumeSpace3D({
           getShipHeading={getShipHeading}
           viewer={cockpitViewer}
           getShip={getCockpitShip}
+          techStack={techStack}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,

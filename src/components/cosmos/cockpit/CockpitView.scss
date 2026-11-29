@@ -1860,3 +1860,149 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     animation: none;
   }
 }
+
+// HD-16: the tech screen's skills lattice. It fills the screen's body (edge to
+// edge, over its padding); the title, the locked skill and the hints float on it.
+.cockpit-screen__body:has(> .cockpit-lattice) {
+  padding: 0;
+  overflow: hidden;
+}
+
+.cockpit-lattice {
+  position: absolute;
+  inset: 0;
+  background: #020b13;
+  font-family: var(--font-hud, "Rajdhani", sans-serif);
+  color: #9fe3ff;
+}
+
+.cockpit-lattice__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+
+  .cockpit-lattice.is-live & {
+    cursor: grab;
+    touch-action: none;
+
+    &:active {
+      cursor: grabbing;
+    }
+
+    &.is-pointing {
+      cursor: pointer;
+    }
+  }
+}
+
+.cockpit-lattice__head {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+  pointer-events: none;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+
+  b {
+    color: #e6f9ff;
+    letter-spacing: 0.14em;
+  }
+
+  span {
+    color: rgba(159, 227, 255, 0.7);
+  }
+}
+
+.cockpit-lattice__locked {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  max-width: 40%;
+  padding: 10px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.5);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.88);
+
+  b {
+    color: #ffffff;
+    font-size: 17px;
+    letter-spacing: 0.04em;
+  }
+}
+
+.cockpit-lattice__path {
+  color: rgba(159, 227, 255, 0.7);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.cockpit-lattice__actions {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.cockpit-lattice__actions button,
+.cockpit-lattice__foot button,
+.cockpit-tech-list__toggle {
+  padding: 5px 10px;
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  border-radius: 3px;
+  background: rgba(3, 12, 20, 0.85);
+  color: #9fe3ff;
+  font: 700 12px/1 var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: rgba(90, 210, 255, 0.2);
+    color: #e6f9ff;
+  }
+}
+
+.cockpit-lattice__foot {
+  position: absolute;
+  left: 14px;
+  right: 12px;
+  bottom: 10px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: rgba(159, 227, 255, 0.6);
+  pointer-events: none;
+
+  button {
+    pointer-events: auto;
+  }
+}
+
+.cockpit-tech-list {
+  position: relative;
+}
+
+.cockpit-tech-list__toggle {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.cockpit-lattice__note {
+  align-self: center;
+  color: rgba(159, 227, 255, 0.6);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}

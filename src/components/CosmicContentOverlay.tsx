@@ -14,6 +14,8 @@ export interface OverlayContent {
   droneIntroText?: string;
   sections: OverlaySection[];
   jobTech?: JobTechEntry[];
+  /** HD-16: every skill the job used, for the cockpit's skills lattice. */
+  jobSkills?: import("./cosmos/spaceContent").JobSkill[];
   projects?: unknown[];
   moonPortfolio?: MoonPortfolioPayload | null;
   enableDroneCardDock?: boolean;

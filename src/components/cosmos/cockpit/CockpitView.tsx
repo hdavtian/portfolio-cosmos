@@ -11,6 +11,9 @@ import CockpitNavConsole, { type NavConsoleProps, type NavPick } from "./Cockpit
 import MonitorSurface, { type Point } from "./MonitorSurface";
 import CockpitScanner from "./CockpitScanner";
 import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
+import CockpitSkillsLattice from "./CockpitSkillsLattice";
+import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
+import type { JobSkill } from "../spaceContent";
 import { setMainViewMode } from "./holoChart3D";
 import { usePilotMotion } from "./usePilotMotion";
 import type * as THREE from "three";
@@ -202,6 +205,8 @@ interface Props {
   /** The moon's details for the ship's computer; null away from a moon. */
   content: OverlayContent | null;
   stage: CockpitStage;
+  /** The tech stack, for the tech screen's skills lattice. */
+  techStack?: TechStackTreeNode[];
   /** The Falcon, whose motion the pilot feels (the console and seats move with it). */
   getShip?: () => THREE.Object3D | null;
   /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
@@ -230,6 +235,7 @@ const CockpitView: React.FC<Props> = ({
   getShipHeading,
   viewer,
   getShip,
+  techStack,
 }) => {
   const [view, setView] = useState<View>("front");
   const layerRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -253,6 +259,11 @@ const CockpitView: React.FC<Props> = ({
   const glitchTimers = useRef<number[]>([]);
   const [hoveredTech, setHoveredTech] = useState<number | null>(null);
   const [lockedTech, setLockedTech] = useState<number | null>(null);
+  // The tech screen: the 3D skills lattice, or the list (also with reduced motion).
+  const [techView, setTechView] = useState<"lattice" | "list">(() =>
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "list" : "lattice",
+  );
+  const [latticeLock, setLatticeLock] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
 
@@ -274,6 +285,14 @@ const CockpitView: React.FC<Props> = ({
 
   const title = content?.title ?? "In flight";
   const techEntries: JobTechEntry[] = content?.jobTech ?? [];
+  const jobSkills: JobSkill[] = content?.jobSkills ?? [];
+  const showLattice = techView === "lattice" && !!techStack?.length && jobSkills.length > 0;
+  // A skill locked on the lattice lights its words in the brief (its own
+  // highlight words, or its name when it has none).
+  const lockedSkill = jobSkills.find((skill) => skill.slug === latticeLock) ?? null;
+  const skillTerms = (skill: JobSkill) => (skill.highlightMatches.length > 0 ? skill.highlightMatches : [skill.label]);
+  const briefText = (content?.sections ?? []).map((section) => `${section.title ?? ""} ${section.content ?? ""}`).join(" ").toLowerCase();
+  const inBrief = (skill: JobSkill) => skillTerms(skill).some((term) => briefText.includes(term.toLowerCase()));
   const hasPortfolio =
     !!content?.moonPortfolio &&
     content.moonPortfolio.tabs.length > 0 &&
@@ -520,6 +539,9 @@ const CockpitView: React.FC<Props> = ({
         />
       );
     }
+    if (which === "tech" && showLattice && techStack) {
+      return <CockpitSkillsLattice techStack={techStack} skills={jobSkills} interactive={false} />;
+    }
     if (which === "tech") {
       return (
         <MoonOrbitHtmlTechChips
@@ -533,7 +555,11 @@ const CockpitView: React.FC<Props> = ({
     }
     return null;
   };
-  const lockedTerms = lockedTech !== null && techEntries[lockedTech] ? techEntries[lockedTech].highlightMatches : [];
+  const lockedTerms = lockedSkill
+    ? skillTerms(lockedSkill)
+    : lockedTech !== null && techEntries[lockedTech]
+      ? techEntries[lockedTech].highlightMatches
+      : [];
   const previewTerms = hoveredTech !== null && techEntries[hoveredTech] ? techEntries[hoveredTech].highlightMatches : [];
 
   // Rendered into the page body, outside the universe's own controls (which
@@ -710,14 +736,39 @@ const CockpitView: React.FC<Props> = ({
                   previewHighlightTerms={previewTerms}
                 />
               )}
-              {program === "tech" && (
-                <MoonOrbitHtmlTechChips
-                  techEntries={techEntries}
-                  hoveredIndex={hoveredTech}
-                  lockedIndex={lockedTech}
-                  onHover={setHoveredTech}
-                  onSelect={(index) => setLockedTech((prev) => (prev === index ? null : index))}
+              {program === "tech" && showLattice && techStack && (
+                <CockpitSkillsLattice
+                  techStack={techStack}
+                  skills={jobSkills}
+                  interactive
+                  locked={latticeLock}
+                  onSelect={(skill) => {
+                    setLatticeLock(skill?.slug ?? null);
+                    setLockedTech(null);
+                  }}
+                  onShowInBrief={() => run("narrative")}
+                  inBrief={inBrief}
+                  onShowList={() => setTechView("list")}
                 />
+              )}
+              {program === "tech" && !showLattice && (
+                <div className="cockpit-tech-list">
+                  <MoonOrbitHtmlTechChips
+                    techEntries={techEntries}
+                    hoveredIndex={hoveredTech}
+                    lockedIndex={lockedTech}
+                    onHover={setHoveredTech}
+                    onSelect={(index) => {
+                      setLockedTech((prev) => (prev === index ? null : index));
+                      setLatticeLock(null);
+                    }}
+                  />
+                  {!!techStack?.length && jobSkills.length > 0 && (
+                    <button type="button" className="cockpit-tech-list__toggle" onClick={() => setTechView("lattice")}>
+                      3D view
+                    </button>
+                  )}
+                </div>
               )}
             </div>
             <MatrixEffect visible={glitch === "matrix"} color="#2a9968" className="cockpit-screen__matrix" />
