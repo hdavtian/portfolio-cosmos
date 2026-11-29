@@ -129,11 +129,30 @@ const DRIFT_ROOM = 24;
 
 // Hotspots, in panorama pixels, and the view each belongs to.
 const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: string }> = [
+  // The viewport's glass: from anywhere it's in sight, straight back to looking out
+  // (first, so the screens' hotspots sit over it).
+  { id: "viewport", view: "front", rect: GLASS, label: "Viewport", hint: "Look ahead" },
   { id: "console", view: "front", rect: { x: 985, y: 408, w: 205, h: 92 }, label: "Ship's log", hint: "Flight log and tools" },
   { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 238, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
   { id: "scanner", view: "left", rect: { x: 458, y: 252, w: 144, h: 165 }, label: "Viewer", hint: "Look at the ship, moons, the Destroyer" },
   { id: "navmonitor", view: "right", rect: NAV_MONITOR, label: "Navicomputer", hint: "Chart and plot a course" },
 ];
+
+// A screen can be clicked from any view where enough of it is in sight (not
+// only from its own wall), and the click goes straight to it.
+const SPOT_MIN_VISIBLE = 0.12;
+
+/** A hotspot trimmed to the window, so its label stays in sight when the screen is at the edge. */
+const clipToWindow = (box: { left: number; top: number; width: number; height: number }, w: number, h: number) => {
+  const left = Math.max(box.left, 0);
+  const top = Math.max(box.top, 0);
+  return {
+    left,
+    top,
+    width: Math.max(0, Math.min(box.left + box.width, w) - left),
+    height: Math.max(0, Math.min(box.top + box.height, h) - top),
+  };
+};
 
 // The travel display projected on the windshield: across the lower middle
 // panes, below the arc of the round centre window and above the dashboard,
@@ -222,6 +241,11 @@ interface Props {
   shipLogs?: ShipLogLike[];
   /** What the pilot can do from the ship's log (Tools). */
   cockpitTools?: CockpitTool[];
+  /**
+   * Mjolnir, loose in the universe: what it's doing (for the log), and when
+   * it last threw lightning past the Falcon (the screens take static).
+   */
+  mjolnir?: { describe: () => string; strikeAt: number };
   /** The tech stack, for the tech screen's skills lattice. */
   techStack?: TechStackTreeNode[];
   /** The Falcon, whose motion the pilot feels (the console and seats move with it). */
@@ -255,6 +279,7 @@ const CockpitView: React.FC<Props> = ({
   techStack,
   shipLogs,
   cockpitTools = [],
+  mjolnir,
 }) => {
   const [view, setView] = useState<View>("front");
   const layerRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -379,7 +404,7 @@ const CockpitView: React.FC<Props> = ({
   const openComputer = useCallback(() => {
     if (moving) return;
     const zoomIn = () =>
-      go("monitor", ZOOM_MS, () => {
+      go("monitor", view === "left" || view === "scanner" ? ZOOM_MS : PAN_MS, () => {
         setScreenOn(true);
         if (content) setSeenTitle(content.title);
         // The wall screen was already showing a program: carry on with it,
@@ -391,30 +416,52 @@ const CockpitView: React.FC<Props> = ({
           setProgram(carry);
         }
       });
-    if (view === "left") zoomIn();
-    else if (view !== "monitor") go("left", PAN_MS, zoomIn);
+    if (view === "monitor") return;
+    zoomIn();
   }, [content, go, lastProgram, moving, programs, view]);
+
+  /**
+   * Straight to another screen, from wherever we are: one glide, no backing
+   * out first. Leaving the ship's computer switches its screen off.
+   */
+  const goStraightTo = useCallback(
+    (target: CloseUp, home: View) => {
+      if (moving || view === target) return;
+      if (view === "monitor") {
+        setMaximized(false);
+        setScreenOn(false);
+        setProgram(null);
+      }
+      // From its own wall (or the screen beside it) it's a zoom; from farther, a pan.
+      const near = view === home || (home === "left" && (view === "monitor" || view === "scanner"));
+      go(target, near ? ZOOM_MS : PAN_MS);
+    },
+    [go, moving, view],
+  );
+
+  /** Back to looking out of the viewport, from wherever we are. */
+  const goToViewport = useCallback(() => {
+    if (moving || view === "front") return;
+    if (view === "monitor") {
+      setMaximized(false);
+      setScreenOn(false);
+      setProgram(null);
+    }
+    go("front", view === "console" ? ZOOM_MS : PAN_MS);
+  }, [go, moving, view]);
 
   /** Zoom into the right wall's big monitor, where the navicomputer runs. */
   const openNavComputer = useCallback(() => {
-    if (moving || !navConsole) return;
-    if (view === "right") go("navmonitor", ZOOM_MS);
-    else if (view !== "navmonitor") go("right", PAN_MS, () => go("navmonitor", ZOOM_MS));
-  }, [go, moving, navConsole, view]);
+    if (navConsole) goStraightTo("navmonitor", "right");
+  }, [goStraightTo, navConsole]);
 
   /** Zoom into the radar screen beside the Falcon monitor, where the viewer runs. */
   const openViewer = useCallback(() => {
-    if (moving || !viewer) return;
-    if (view === "left") go("scanner", ZOOM_MS);
-    else if (view !== "scanner") go("left", PAN_MS, () => go("scanner", ZOOM_MS));
-  }, [go, moving, viewer, view]);
+    if (viewer) goStraightTo("scanner", "left");
+  }, [goStraightTo, viewer]);
 
   /** Zoom into the screen in the console, where the ship's log runs. */
-  const openLog = useCallback(() => {
-    if (moving) return;
-    if (view === "front") go("console", ZOOM_MS);
-    else if (view !== "console") go("front", PAN_MS, () => go("console", ZOOM_MS));
-  }, [go, moving, view]);
+  const openLog = useCallback(() => goStraightTo("console", "front"), [goStraightTo]);
 
   /** Out of the ship's log, back to the windshield. */
   const leaveLog = useCallback(() => {
@@ -453,16 +500,21 @@ const CockpitView: React.FC<Props> = ({
           right: { to: "right", label: "Systems" },
         }
       : view === "left"
-        ? { right: { to: "front", label: "Windshield", quiet: true } }
+        ? { right: { to: "front", label: "Viewport", quiet: true } }
         : view === "right"
-          ? { left: { to: "front", label: "Windshield", quiet: true } }
-          : view === "navmonitor"
-            ? { left: { to: "right", label: "Systems" }, right: { to: "right", label: "Systems" } }
-            : view === "scanner"
-              ? { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } }
-              : view === "console"
-                ? { left: { to: "front", label: "Windshield" }, right: { to: "front", label: "Windshield" } }
-            : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
+          ? { left: { to: "front", label: "Viewport", quiet: true } }
+          : // Close up on a screen (the walls' and the ship's log): the sides
+            // are free (on the left, the screen beside shows there, clickable);
+            // the way back is the bottom edge.
+            {};
+  const back = isCloseUp(view) ? { label: "Back" } : null;
+  const goBack = () => {
+    if (moving) return;
+    if (view === "monitor") leaveComputer();
+    else if (view === "scanner") leaveViewer();
+    else if (view === "navmonitor") leaveNavComputer();
+    else if (view === "console") leaveLog();
+  };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
     if (!target || moving) return;
@@ -509,6 +561,8 @@ const CockpitView: React.FC<Props> = ({
         else if (view === "console") leaveLog();
         else if (view !== "front") go("front", PAN_MS);
         else onLeave();
+      } else if (event.key === "ArrowDown" && back) {
+        goBack();
       } else if (event.key === "ArrowLeft") {
         pressSide("left");
       } else if (event.key === "ArrowRight") {
@@ -521,11 +575,26 @@ const CockpitView: React.FC<Props> = ({
 
   const at = placement(view, size.w, size.h);
   // The ship's log, kept for the whole visit.
-  const logEntries = useCockpitLog({
+  const { entries: logEntries, add: addLogEntry } = useCockpitLog({
     shipLogs,
     patrol: navConsole?.destroyerPatrol,
     getBodies: getHoloBodies,
+    mjolnir,
   });
+  // Lightning past the Falcon: static across the screens for a moment, and logged.
+  const strikeAt = mjolnir?.strikeAt ?? 0;
+  const [interference, setInterference] = useState(false);
+  // Only strikes while the cockpit is open (not one from before it opened).
+  const strikeSeen = useRef(strikeAt);
+  useEffect(() => {
+    if (!strikeAt || strikeAt === strikeSeen.current) return;
+    strikeSeen.current = strikeAt;
+    addLogEntry("Lightning strike close by · shields holding", "contact");
+    setInterference(true);
+    const timer = window.setTimeout(() => setInterference(false), 1600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [strikeAt]);
   // The pilot feels the ship move: the console and seats show it.
   usePilotMotion(getShip, layerRefs, stage === "inside" && !gone);
   // Zoomed into a monitor, the universe behind shows only through whatever
@@ -610,7 +679,7 @@ const CockpitView: React.FC<Props> = ({
   return createPortal(
     <div
       ref={rootRef}
-      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}`}
+      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}${interference ? " cockpit--interference" : ""}`}
       role="dialog"
       aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
@@ -626,7 +695,7 @@ const CockpitView: React.FC<Props> = ({
             transitionDuration: `${moveMs}ms`,
           }}
         >
-          <img src={PANORAMA} alt="The Falcon's cockpit: the windshield, with instrument walls either side" draggable={false} />
+          <img src={PANORAMA} alt="The Falcon's cockpit: the viewport, with instrument walls either side" draggable={false} />
           {LIGHTS.map((light, i) => (
             <i
               key={i}
@@ -712,20 +781,34 @@ const CockpitView: React.FC<Props> = ({
 
         {/* Hotspots, placed in window pixels so their labels keep their size. */}
         {!moving &&
-          SPOTS.filter((spot) => spot.view === view && (spot.id !== "scanner" || !!viewer)).map((spot) => (
+          SPOTS.filter((spot) => {
+            if (spot.id === view || (spot.id === "scanner" && !viewer) || (spot.id === "navmonitor" && !navConsole))
+              return false;
+            // Looking out already: the glass is the universe, not a button.
+            if (spot.id === "viewport" && view === "front") return false;
+            if (spot.view === view) return true;
+            // Elsewhere: only while enough of it is in sight (and nothing fills the window).
+            if (maximized) return false;
+            const box = onScreen(spot.rect, at);
+            const seenW = Math.min(box.left + box.width, size.w) - Math.max(box.left, 0);
+            const seenH = Math.min(box.top + box.height, size.h) - Math.max(box.top, 0);
+            return seenW > 0 && seenH > 0 && (seenW * seenH) / (box.width * box.height) >= SPOT_MIN_VISIBLE;
+          }).map((spot) => (
             <button
               key={spot.id}
               type="button"
               className="cockpit-spot"
-              style={onScreen(spot.rect, at)}
+              style={clipToWindow(onScreen(spot.rect, at), size.w, size.h)}
               onClick={
-                spot.id === "navmonitor"
-                  ? openNavComputer
-                  : spot.id === "scanner"
-                    ? openViewer
-                    : spot.id === "console"
-                      ? openLog
-                      : openComputer
+                spot.id === "viewport"
+                  ? goToViewport
+                  : spot.id === "navmonitor"
+                    ? openNavComputer
+                    : spot.id === "scanner"
+                      ? openViewer
+                      : spot.id === "console"
+                        ? openLog
+                        : openComputer
               }
             >
               <span className="cockpit-spot__label">
@@ -868,6 +951,18 @@ const CockpitView: React.FC<Props> = ({
             </span>
           </button>
         ) : null,
+      )}
+
+      {/* Close up on any screen: the bottom edge is the way back, its arrow pointing down. */}
+      {back && !maximized && (
+        <button type="button" className="cockpit-back" aria-label={back.label} title={back.label} onClick={goBack}>
+          <span className="cockpit-back__sign">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9l8 8 8-8" />
+            </svg>
+            <span>{back.label}</span>
+          </span>
+        </button>
       )}
 
       {navigation && view === "front" && !moving && stage === "inside" && (

@@ -88,7 +88,7 @@ const T_ROLL = new THREE.Quaternion().setFromAxisAngle(
 const ORIGIN = new THREE.Vector3();
 
 // Soft, wispy vapor: feathered edges, flowing noise, billowing toward the tail.
-const trailVertexShader = /* glsl */ `
+export const trailVertexShader = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_vertex>
   varying vec2 vUv;
@@ -99,7 +99,7 @@ const trailVertexShader = /* glsl */ `
   }
 `;
 
-const trailFragmentShader = /* glsl */ `
+export const trailFragmentShader = /* glsl */ `
   #include <common>
   #include <logdepthbuf_pars_fragment>
   uniform float uTime;
@@ -238,9 +238,61 @@ const hazeFragmentShader = /* glsl */ `
 
 type Mode = "hidden" | "warm" | "arrive" | "hover" | "dock" | "ride" | "strike" | "recoil";
 
-type GltfLoaderLike = {
+export type GltfLoaderLike = {
   loadAsync(url: string): Promise<{ scene: THREE.Object3D }>;
 };
+
+/**
+ * The loaded hammer, centered and scaled to `size` along its longest side,
+ * head pointing along +Z, lit from its own textures. Shared by the About ride
+ * and the hammer that roams the universe (HD-16).
+ */
+export function prepareMjolnirModel(source: THREE.Object3D, size: number, selfIllumination: number): THREE.Group {
+  source.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(source);
+  const extent = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+
+  // The handle runs along the longest axis; the head is the biggest part.
+  const axis = new THREE.Vector3();
+  if (extent.x >= extent.y && extent.x >= extent.z) axis.set(1, 0, 0);
+  else if (extent.y >= extent.z) axis.set(0, 1, 0);
+  else axis.set(0, 0, 1);
+  let headCenter: THREE.Vector3 | null = null;
+  let headVolume = 0;
+  const meshBox = new THREE.Box3();
+  source.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    meshBox.setFromObject(mesh);
+    const s = meshBox.getSize(new THREE.Vector3());
+    const volume = s.x * s.y * s.z;
+    if (volume > headVolume) {
+      headVolume = volume;
+      headCenter = meshBox.getCenter(new THREE.Vector3());
+    }
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    materials.forEach((material) => {
+      const mat = material as THREE.MeshStandardMaterial;
+      if (!mat.isMeshStandardMaterial || !mat.map) return;
+      mat.emissive = new THREE.Color(0xffffff);
+      mat.emissiveMap = mat.map;
+      mat.emissiveIntensity = selfIllumination;
+    });
+  });
+  if (headCenter && (headCenter as THREE.Vector3).clone().sub(center).dot(axis) < 0) {
+    axis.negate();
+  }
+
+  // Pivot: centered, scaled, head pointing along +Z.
+  const pivot = new THREE.Group();
+  source.position.sub(center);
+  pivot.add(source);
+  pivot.scale.setScalar(size / Math.max(extent.x, extent.y, extent.z, 1e-6));
+  pivot.quaternion.setFromUnitVectors(axis, new THREE.Vector3(0, 0, 1));
+  return pivot;
+}
 
 const easeOutBack = (v: number) => {
   const c = 1.1;
@@ -250,7 +302,7 @@ const easeOutBack = (v: number) => {
 const easeInOutCubic = (v: number) =>
   v < 0.5 ? 4 * v * v * v : 1 - Math.pow(-2 * v + 2, 3) / 2;
 
-const createGlowTexture = (): THREE.Texture | null => {
+export const createGlowTexture = (): THREE.Texture | null => {
   const canvas = document.createElement("canvas");
   canvas.width = 128;
   canvas.height = 128;
@@ -425,51 +477,7 @@ export class MjolnirRider {
 
   async load(loader: GltfLoaderLike, url: string): Promise<void> {
     const gltf = await loader.loadAsync(url);
-    const source = gltf.scene;
-    source.updateMatrixWorld(true);
-
-    const box = new THREE.Box3().setFromObject(source);
-    const size = box.getSize(new THREE.Vector3());
-    const center = box.getCenter(new THREE.Vector3());
-
-    // The handle runs along the longest axis; the head is the biggest part.
-    const axis = new THREE.Vector3();
-    if (size.x >= size.y && size.x >= size.z) axis.set(1, 0, 0);
-    else if (size.y >= size.z) axis.set(0, 1, 0);
-    else axis.set(0, 0, 1);
-    let headCenter: THREE.Vector3 | null = null;
-    let headVolume = 0;
-    const meshBox = new THREE.Box3();
-    source.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      meshBox.setFromObject(mesh);
-      const s = meshBox.getSize(new THREE.Vector3());
-      const volume = s.x * s.y * s.z;
-      if (volume > headVolume) {
-        headVolume = volume;
-        headCenter = meshBox.getCenter(new THREE.Vector3());
-      }
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      materials.forEach((material) => {
-        const mat = material as THREE.MeshStandardMaterial;
-        if (!mat.isMeshStandardMaterial || !mat.map) return;
-        mat.emissive = new THREE.Color(0xffffff);
-        mat.emissiveMap = mat.map;
-        mat.emissiveIntensity = SELF_ILLUMINATION;
-      });
-    });
-    if (headCenter && (headCenter as THREE.Vector3).clone().sub(center).dot(axis) < 0) {
-      axis.negate();
-    }
-
-    // Pivot: centered, scaled, head pointing along +Z.
-    const pivot = new THREE.Group();
-    source.position.sub(center);
-    pivot.add(source);
-    pivot.scale.setScalar(MODEL_SIZE / Math.max(size.x, size.y, size.z, 1e-6));
-    pivot.quaternion.setFromUnitVectors(axis, new THREE.Vector3(0, 0, 1));
-    this.model.add(pivot);
+    this.model.add(prepareMjolnirModel(gltf.scene, MODEL_SIZE, SELF_ILLUMINATION));
     this.loaded = true;
   }
 

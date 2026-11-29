@@ -130,7 +130,11 @@ const AXIS_HALF = 6;
 const GRID_N = 9;
 const GRID_LAYERS = 3;
 /** How long each vessel's model is drawn on the chart (chart units). */
-const VESSEL_LENGTH = { ship: 0.5, destroyer: 1.3 };
+const VESSEL_LENGTH = { ship: 0.5, destroyer: 1.3, mjolnir: 0.4 };
+/** HD-16: Mjolnir's trail on the chart: this many points, one each this often (ms). */
+const TRAIL_POINTS = 32;
+const TRAIL_STEP_MS = 45;
+const TRAIL_COLOR = new THREE.Color(0xc8b9ff);
 const CYAN = 0x6edcff;
 /** Each kind's size on the chart (radius, chart units), for placing its name above it. */
 const RADIUS: Record<HoloBody["kind"], number> = {
@@ -140,6 +144,7 @@ const RADIUS: Record<HoloBody["kind"], number> = {
   moon: 0.16,
   ship: 0.2,
   destroyer: 0.45,
+  mjolnir: 0.18,
 };
 const cameraUp = new THREE.Vector3();
 
@@ -168,6 +173,8 @@ interface Node {
   /** Where the label and brackets go: the top of the body. */
   top: THREE.Vector3;
   kind: HoloBody["kind"];
+  /** Mjolnir: a fading line of where its marker has just been. */
+  trail?: { line: THREE.Line; points: Float32Array; colors: Float32Array; count: number; lastAt: number };
 }
 
 const unit = new THREE.Vector3();
@@ -742,7 +749,7 @@ export class HoloChart3D {
           this.geometries.ship,
           this.material(
             new THREE.MeshBasicMaterial({
-              color: body.kind === "destroyer" ? 0xff8273 : 0xffd678,
+              color: body.kind === "destroyer" ? 0xff8273 : body.kind === "mjolnir" ? 0xc8b9ff : 0xffd678,
             }),
           ),
         );
@@ -756,7 +763,9 @@ export class HoloChart3D {
         ? 0xffd678
         : body.kind === "destroyer"
           ? 0xff8273
-          : body.kind === "sun"
+          : body.kind === "mjolnir"
+            ? 0xc8b9ff
+            : body.kind === "sun"
             ? 0xffb050
             : CYAN;
     // A unit pillar, stretched to the marker's height each frame.
@@ -841,14 +850,19 @@ export class HoloChart3D {
           material.needsUpdate = true;
         }
       }
-      if (b.kind === "ship" || b.kind === "destroyer") {
+      if (b.kind === "ship" || b.kind === "destroyer" || b.kind === "mjolnir") {
         this.syncVessel(node, b);
+        if (b.kind === "mjolnir") this.syncTrail(node, now);
       } else if (b.kind !== "anchor") node.body.rotation.y = now * 0.0003;
       else node.body.rotation.y = now * 0.0008;
     }
     for (const [id, node] of this.nodes) {
       if (seen.has(id)) continue;
       this.scene.remove(node.group);
+      if (node.trail) {
+        this.scene.remove(node.trail.line);
+        node.trail.line.geometry.dispose();
+      }
       this.nodes.delete(id);
     }
 
@@ -992,7 +1006,7 @@ export class HoloChart3D {
         .getSize(new THREE.Vector3());
       const longest = Math.max(size.x, size.y, size.z, 1e-6);
       copy.scale.setScalar(
-        VESSEL_LENGTH[b.kind as "ship" | "destroyer"] / longest,
+        VESSEL_LENGTH[b.kind as keyof typeof VESSEL_LENGTH] / longest,
       );
       // Centred on its own middle, so it turns in place on its pillar.
       copy.updateMatrixWorld(true);
@@ -1009,6 +1023,54 @@ export class HoloChart3D {
       node.body.visible = false;
     }
     if (node.vessel && model) model.getWorldQuaternion(node.vessel.quaternion);
+  }
+
+  /**
+   * Mjolnir's trail: where its marker was, a point every TRAIL_STEP_MS,
+   * fading to nothing (additive, so dark is clear). One thin line.
+   */
+  private syncTrail(node: Node, now: number) {
+    if (!node.trail) {
+      const points = new Float32Array(TRAIL_POINTS * 3);
+      const colors = new Float32Array(TRAIL_POINTS * 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(points, 3).setUsage(THREE.DynamicDrawUsage));
+      geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      const line = new THREE.Line(
+        geometry,
+        this.material(
+          new THREE.LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+        ),
+      );
+      line.frustumCulled = false;
+      for (let i = 0; i < TRAIL_POINTS; i++) {
+        const fade = (1 - i / (TRAIL_POINTS - 1)) ** 1.5;
+        colors.set([TRAIL_COLOR.r * fade, TRAIL_COLOR.g * fade, TRAIL_COLOR.b * fade], i * 3);
+      }
+      this.scene.add(line);
+      node.trail = { line, points, colors, count: 0, lastAt: -Infinity };
+    }
+    const trail = node.trail;
+    // The marker as drawn: on its stand, lifted with the zoom.
+    const x = node.group.position.x;
+    const y = node.height + LIFT * this.pin;
+    const z = node.group.position.z;
+    if (now - trail.lastAt >= TRAIL_STEP_MS) {
+      trail.lastAt = now;
+      trail.points.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
+      trail.count = Math.min(TRAIL_POINTS, trail.count + 1);
+    }
+    // The newest point rides with the marker between steps.
+    trail.points[0] = x;
+    trail.points[1] = y;
+    trail.points[2] = z;
+    for (let i = trail.count; i < TRAIL_POINTS; i++) trail.points.set([x, y, z], i * 3);
+    (trail.line.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
   setView(view: ChartView, aspect: number) {

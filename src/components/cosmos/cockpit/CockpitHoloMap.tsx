@@ -32,7 +32,7 @@ import {
 export interface HoloBody {
   id: string;
   label: string;
-  kind: "sun" | "planet" | "moon" | "anchor" | "ship" | "destroyer";
+  kind: "sun" | "planet" | "moon" | "anchor" | "ship" | "destroyer" | "mjolnir";
   /** World position. */
   x: number;
   y: number;
@@ -389,7 +389,9 @@ const CockpitHoloMap: React.FC<Props> = ({
               ? "255, 214, 120"
               : body.kind === "destroyer"
                 ? "255, 130, 115"
-                : body.kind === "sun"
+                : body.kind === "mjolnir"
+                  ? "200, 185, 255"
+                  : body.kind === "sun"
                   ? "255, 190, 90"
                   : isPicked
                     ? "255, 200, 90"

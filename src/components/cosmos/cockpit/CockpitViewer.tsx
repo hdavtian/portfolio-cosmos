@@ -19,8 +19,12 @@ import { CHART_MAX_H, CHART_MAX_W, registerHoloDisplay } from "./holoChart3D";
 export interface ViewerSubject {
   id: string;
   label: string;
-  kind: "self" | "destroyer" | "here" | "sun" | "planet" | "moon";
+  kind: "self" | "destroyer" | "mjolnir" | "here" | "sun" | "planet" | "moon" | "anchor";
   getObject: () => THREE.Object3D | null;
+  /** Its size, where measuring the object would mislead (a glow around it, a moving part). */
+  radius?: number;
+  /** Something to do to it from here (Mjolnir: try to lift it); returns what happened. */
+  action?: { label: string; run: () => string };
   /** False while it can't be seen (the Destroyer parked off the map). */
   available?: () => boolean;
   /** Shown when unavailable. */
@@ -49,13 +53,15 @@ const MAX_ELEVATION = 1.35;
 const DEFAULT_ZOOM: Record<ViewerSubject["kind"], number> = {
   self: 1.9,
   destroyer: 1.9,
+  mjolnir: 2.4,
+  anchor: 2.2,
   here: 2.8,
   sun: 3.6,
   planet: 3,
   moon: 3,
 };
 
-const PRIMARY: Array<ViewerSubject["kind"]> = ["self", "destroyer", "here", "sun"];
+const PRIMARY: Array<ViewerSubject["kind"]> = ["self", "destroyer", "mjolnir", "here", "sun"];
 
 /** A subject's size, measured once (models don't change size). */
 const radiusCache = new WeakMap<THREE.Object3D, number>();
@@ -101,6 +107,13 @@ const CockpitViewer: React.FC<ViewerProps & { style?: React.CSSProperties }> = (
     unavailable: null,
   });
   const [blink, setBlink] = useState(0);
+  // What the subject's action did, shown for a moment.
+  const [actionNote, setActionNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!actionNote) return;
+    const timer = window.setTimeout(() => setActionNote(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [actionNote]);
 
   const latest = useRef({ getScene, getMainCamera, getShip, subjects, subjectId });
   useEffect(() => {
@@ -126,6 +139,7 @@ const CockpitViewer: React.FC<ViewerProps & { style?: React.CSSProperties }> = (
     };
     setSubjectId(id);
     setOthersOpen(false);
+    setActionNote(null);
     setBlink((n) => n + 1);
   }, []);
 
@@ -188,7 +202,7 @@ const CockpitViewer: React.FC<ViewerProps & { style?: React.CSSProperties }> = (
         const fit = Math.min(1, MAX_W / cssW, MAX_H / cssH);
         const w = Math.max(1, Math.floor(cssW * fit));
         const h = Math.max(1, Math.floor(cssH * fit));
-        const radius = radiusOf(object);
+        const radius = subject?.radius ?? radiusOf(object);
         const v = view.current;
         const distance = radius * v.zoom;
         object.getWorldPosition(target);
@@ -308,6 +322,14 @@ const CockpitViewer: React.FC<ViewerProps & { style?: React.CSSProperties }> = (
         <canvas ref={canvasRef} className="cockpit-viewer__feed" />
         <div key={blink} className="cockpit-viewer__blink" aria-hidden="true" />
         {readout.unavailable && <div className="cockpit-viewer__nosignal">{readout.unavailable}</div>}
+        {subject?.action && !readout.unavailable && (
+          <div className="cockpit-viewer__action">
+            <button type="button" onClick={() => setActionNote(subject.action!.run())}>
+              {subject.action.label}
+            </button>
+            {actionNote && <span>{actionNote}</span>}
+          </div>
+        )}
         <div className="cockpit-viewer__zoom">
           <button type="button" title="Closer" onClick={() => zoomBy(0.8)}>
             +
@@ -350,7 +372,7 @@ const CockpitViewer: React.FC<ViewerProps & { style?: React.CSSProperties }> = (
             aria-expanded={othersOpen}
             onClick={() => setOthersOpen((open) => !open)}
           >
-            {otherActive ? subject?.label : "Planets & moons"} ▾
+            {otherActive ? subject?.label : "Places"} ▾
           </button>
         )}
       </div>

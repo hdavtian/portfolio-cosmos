@@ -120,6 +120,7 @@ import {
   type AboutParticleSwarmHandle,
 } from "./aboutJourney/AboutParticleSwarm";
 import { MjolnirRider } from "./aboutJourney/MjolnirRider";
+import { MjolnirWanderer, MJOLNIR_SIZE, type MjolnirDestination } from "./mjolnir/MjolnirWanderer";
 import {
   legacyLoopLength,
   type RouteObstacle,
@@ -2243,11 +2244,17 @@ export default function ResumeSpace3D({
   const orbitMoonMeshRef = useRef<THREE.Mesh | null>(null);
   const orbitCompanySlugRef = useRef<string | null>(null);
   const labelLayerRef = useRef<HTMLElement | null>(null);
-  const enterCockpitRef = useRef<((source?: "details" | "button" | "auto") => boolean) | null>(null);
+  const enterCockpitRef = useRef<((source?: "details" | "button" | "auto" | "resume") => boolean) | null>(null);
   // Sticky: once the visitor chooses the cockpit, every trip flies from it
   // (it steps aside at destinations with their own interface) until they
   // leave it themselves.
   const cockpitPreferredRef = useRef(false);
+  // The cockpit stepped aside for the About ride: when the ride ends, back
+  // into the cockpit (not only on the next trip).
+  const cockpitAwayForAboutRef = useRef(false);
+  // Back from it: About's place (or its free camera) doesn't send the cockpit
+  // away again; the next trip ends this.
+  const cockpitBackFromAboutRef = useRef(false);
   const cockpitStageRef = useRef<CockpitStage | "gone" | null>(null);
   // Whether the cockpit can open here, and if not, why (for the button).
   const [cockpitBlockedBy, setCockpitBlockedBy] = useState<string | null>("loading");
@@ -5234,6 +5241,9 @@ export default function ResumeSpace3D({
   // --- STAR DESTROYER refs ---
   const starDestroyerRef = useRef<THREE.Group | null>(null);
   const starDestroyerCruiserRef = useRef<StarDestroyerCruiser | null>(null);
+  // HD-16: Mjolnir, loose in the universe, and when it last threw lightning past the Falcon.
+  const mjolnirRef = useRef<MjolnirWanderer | null>(null);
+  const [mjolnirStrikeAt, setMjolnirStrikeAt] = useState(0);
   const starDestroyerMomentsRef = useRef<StarDestroyerMoments | null>(null);
   // A moment or Skills had the Destroyer: the patrol picks up from where it's left.
   const sdPausedRef = useRef(false);
@@ -6908,7 +6918,11 @@ export default function ResumeSpace3D({
   enterCockpitRef.current = (source = "details") => {
     // "See details" opens it at any moon; the button and the sticky
     // preference anywhere the cockpit is allowed.
-    if (source !== "details" && cockpitBlockedReason()) return false;
+    const blockedBy = cockpitBlockedReason();
+    // Back from the About ride: the ride is over, so only a real block counts
+    // (About's own place, or the camera let go there, don't).
+    const resumeAllowed = source === "resume" && (blockedBy === "About" || blockedBy === "this destination");
+    if (source !== "details" && blockedBy && !resumeAllowed) return false;
     const camera = sceneRef.current.camera;
     const ship = spaceshipRef.current;
     if (!camera || !ship || cockpitStageRef.current) return false;
@@ -7154,9 +7168,28 @@ export default function ResumeSpace3D({
       setCockpitBlockedBy((current) => (current === blocked ? current : blocked));
       const stage = cockpitStageRef.current;
       const open = stage === "approach" || stage === "inside";
-      if (open && blocked) leaveCockpitRef.current?.("handoff");
-      else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null)
+      if (navigationDistanceRef.current !== null) cockpitBackFromAboutRef.current = false;
+      const aboutLeftovers =
+        cockpitBackFromAboutRef.current &&
+        (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) === AboutJourneyPhase.IDLE &&
+        (blocked === "About" || blocked === "this destination");
+      if (open && blocked && !aboutLeftovers) {
+        // Only the ride itself (not About's place alone), so the way back can't bounce.
+        if (blocked === "About" && (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) > AboutJourneyPhase.TRANSIT)
+          cockpitAwayForAboutRef.current = true;
+        leaveCockpitRef.current?.("handoff");
+      } else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null) {
+        cockpitAwayForAboutRef.current = false;
         enterCockpitRef.current?.("auto");
+      } else if (
+        !stage &&
+        cockpitAwayForAboutRef.current &&
+        (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) === AboutJourneyPhase.IDLE
+      ) {
+        // The About ride is over: back into the cockpit, where the visitor was.
+        cockpitAwayForAboutRef.current = false;
+        if (cockpitPreferredRef.current && enterCockpitRef.current?.("resume")) cockpitBackFromAboutRef.current = true;
+      }
       if (open && isOrbiting()) hologramDroneRef.current?.setContentSuppressed(true);
       // In orbit at a moon, the names of the bodies around it (an HTML layer
       // over the 3D view) would show through the Death Star's card: hidden
@@ -7256,6 +7289,12 @@ export default function ResumeSpace3D({
         model: destroyer,
       });
     }
+    // Mjolnir, wherever it roams.
+    const hammer = mjolnirRef.current;
+    if (hammer?.isLoaded && hammer.root.visible) {
+      hammer.root.getWorldPosition(holoPosition);
+      bodies.push({ id: "mjolnir", label: "Mjolnir", kind: "mjolnir", ...holoPosition, model: hammer.model });
+    }
     return bodies;
   };
 
@@ -7328,10 +7367,37 @@ export default function ResumeSpace3D({
         },
         unavailableNote: "NO CONTACT · TURN ON THE DESTROYER PATROL TO FIND IT",
       },
+      {
+        id: "mjolnir",
+        label: "Mjolnir",
+        kind: "mjolnir",
+        getObject: () => mjolnirRef.current?.root ?? null,
+        // The hammer itself, not its glow.
+        radius: MJOLNIR_SIZE * 0.6,
+        available: () => !!mjolnirRef.current?.isLoaded,
+        action: { label: "Lift", run: () => mjolnirRef.current?.lift() ?? "" },
+      },
     ];
     const here = orbiting() ? focusedMoonRef.current : null;
     const hereBody = here ? bodies.find((body) => body.mesh === here) : null;
     if (hereBody) subjects.push({ id: `here-${hereBody.id}`, label: hereBody.label, kind: "here", getObject: () => hereBody.mesh });
+    // The other places: the portfolio's station ring and the Career Gallery.
+    subjects.push(
+      {
+        id: "portfolio",
+        label: "Portfolio stations",
+        kind: "anchor",
+        getObject: () => orbitalPortfolioRootRef.current,
+        available: () => !!orbitalPortfolioRootRef.current,
+      },
+      {
+        id: "career-gallery",
+        label: "Career Gallery",
+        kind: "anchor",
+        getObject: () => careerGalleryRef.current?.root ?? null,
+        available: () => !!careerGalleryRef.current,
+      },
+    );
     for (const body of bodies) {
       if (body === hereBody) continue;
       subjects.push({ id: body.id, label: body.label, kind: body.kind, getObject: () => body.mesh });
@@ -9861,6 +9927,7 @@ export default function ResumeSpace3D({
     const pick: Array<[string, string, string]> = [
       ["sd-flyover", "Destroyer fly-over", "The Star Destroyer passes overhead"],
       ["sd-escort", "Destroyer escort", "It drops in beside the Falcon (best at light speed)"],
+      ["mjolnir-call", "Call Mjolnir", "It comes to the Falcon and circles it close"],
     ];
     const run = (id: string) => () => cockpitToolsRef.current.find((tool) => tool.id === id)?.onRun();
     return [
@@ -9873,6 +9940,11 @@ export default function ResumeSpace3D({
       },
     ];
   }, [sdPatrolOn, toggleSdPatrol]);
+  const describeMjolnir = useCallback(() => mjolnirRef.current?.describe() ?? "Wandering", []);
+  const cockpitMjolnir = useMemo(
+    () => ({ describe: describeMjolnir, strikeAt: mjolnirStrikeAt }),
+    [describeMjolnir, mjolnirStrikeAt],
+  );
   // The tools themselves are the console's (declared just below).
   useEffect(() => {
     cockpitToolsRef.current = terminalToolActions;
@@ -9971,6 +10043,30 @@ export default function ResumeSpace3D({
         label: "sdStatus()",
         hint: "Print SD status to console",
         onRun: () => invoke("sdStatus"),
+      },
+      {
+        id: "mjolnir-call",
+        label: "mjolnirCall()",
+        hint: "Mjolnir comes to the Falcon and circles it",
+        onRun: () => invoke("mjolnirCall"),
+      },
+      {
+        id: "mjolnir-strike",
+        label: "mjolnirStrike()",
+        hint: "Mjolnir fires a warning shot across the Falcon's bow (calls it first if it's away)",
+        onRun: () => invoke("mjolnirStrike"),
+      },
+      {
+        id: "mjolnir-park",
+        label: "mjolnirPark(on)",
+        hint: "Send Mjolnir away (true) or back to roaming (false)",
+        onRun: () => invoke("mjolnirPark"),
+      },
+      {
+        id: "mjolnir-status",
+        label: "mjolnirStatus()",
+        hint: "Print what Mjolnir is doing and how far off it is",
+        onRun: () => invoke("mjolnirStatus"),
       },
       {
         id: "sd-on",
@@ -13314,6 +13410,128 @@ export default function ResumeSpace3D({
       delete win.sdFlyover;
       delete win.sdEscort;
       delete win.sdConfigurator; // SD configurator
+    };
+  }, [sceneReady]);
+
+  // HD-16: Mjolnir, loose in the universe (MjolnirWanderer). The same model
+  // as the About ride. It flies on its own clock; right before each render
+  // it's carried with the Falcon while alongside, so it keeps pace at light speed.
+  useEffect(() => {
+    if (!sceneReady) return;
+    const scene = sceneRef.current.scene;
+    if (!scene) return;
+    const hammer = new MjolnirWanderer();
+    hammer.addTo(scene);
+    mjolnirRef.current = hammer;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    hammer.setHooks({
+      getFalcon: () => spaceshipRef.current,
+      getCamera: () => sceneRef.current.camera,
+      isFalconTraveling: () => {
+        const phase = navigationTravelPhaseRef.current;
+        return phase === "lightspeed_engaged" || phase === "transit_cruise";
+      },
+      reducedMotion: () => !!reducedMotion?.matches,
+      onFalconStrike: () => setMjolnirStrikeAt(performance.now()),
+    });
+    // Where it goes: the planets and moons, and the other places once built.
+    const collectDestinations = (): MjolnirDestination[] => {
+      const found: MjolnirDestination[] = [];
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        const name = mesh.userData?.planetName;
+        if (!mesh.isMesh || typeof name !== "string" || name.toLowerCase() === "sun") return;
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        const scale = mesh.getWorldScale(new THREE.Vector3());
+        found.push({
+          name: name.charAt(0).toUpperCase() + name.slice(1),
+          kind: mesh.userData.moonId ? "moon" : "planet",
+          radius: (mesh.geometry.boundingSphere?.radius ?? 30) * Math.max(scale.x, scale.y, scale.z),
+          getWorldPosition: () => mesh.getWorldPosition(new THREE.Vector3()),
+        });
+      });
+      const anchors: Array<[string, React.MutableRefObject<THREE.Vector3 | null>]> = [
+        ["the Portfolio", orbitalPortfolioWorldAnchorRef],
+        ["the Career Gallery", careerGalleryWorldAnchorRef],
+      ];
+      for (const [name, anchorRef] of anchors) {
+        found.push({
+          name,
+          kind: "anchor",
+          radius: 60,
+          available: () => !!anchorRef.current,
+          getWorldPosition: () => (anchorRef.current ? anchorRef.current.clone() : new THREE.Vector3()),
+        });
+      }
+      return found;
+    };
+    let disposed = false;
+    void hammer
+      .load(new GLTFLoader(), MJOLNIR_MODEL_PATH)
+      .then(() => {
+        if (!disposed) hammer.setDestinations(collectDestinations());
+      })
+      .catch((err) => console.warn("[Mjolnir] failed to load; it stays out of the universe", err));
+
+    let raf = 0;
+    let last = performance.now();
+    let sinceDestinations = 0;
+    // Dev: send it away (mjolnirPark), e.g. to measure the frame time without it.
+    let parked = false;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const now = performance.now();
+      const dt = Math.min((now - last) / 1000, 0.08);
+      last = now;
+      // The About ride's hammer is this one: away while the ride runs.
+      const journey = aboutJourneyRef.current;
+      hammer.setAway(parked || (!!journey && journey.phase !== AboutJourneyPhase.IDLE));
+      // Places built later (the gallery, the portfolio) join the list.
+      sinceDestinations += dt;
+      if (hammer.isLoaded && sinceDestinations > 10) {
+        sinceDestinations = 0;
+        hammer.setDestinations(collectDestinations());
+      }
+      hammer.update(dt);
+    };
+    raf = requestAnimationFrame(tick);
+
+    const previousBeforeRender = scene.onBeforeRender;
+    const beforeRender: typeof scene.onBeforeRender = function (this: THREE.Scene, ...args) {
+      hammer.syncToFalcon();
+      hammer.root.updateMatrixWorld();
+      return previousBeforeRender.apply(this, args);
+    };
+    scene.onBeforeRender = beforeRender;
+
+    const win = window as unknown as Record<string, unknown>;
+    win.mjolnirCall = () => {
+      hammer.call();
+      return hammer.describe();
+    };
+    win.mjolnirStrike = () => hammer.strikeNow();
+    win.mjolnirPark = (on = true) => {
+      parked = !!on;
+      return parked ? "Parked (away)" : "Roaming";
+    };
+    win.mjolnirStatus = () => {
+      const falcon = spaceshipRef.current;
+      const distance = falcon ? hammer.root.position.distanceTo(falcon.getWorldPosition(new THREE.Vector3())) : null;
+      const status = { doing: hammer.describe(), distance: distance === null ? null : Math.round(distance) };
+      console.info("[Mjolnir]", status);
+      return status;
+    };
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      if (scene.onBeforeRender === beforeRender) scene.onBeforeRender = previousBeforeRender;
+      delete win.mjolnirCall;
+      delete win.mjolnirStatus;
+      delete win.mjolnirStrike;
+      delete win.mjolnirPark;
+      hammer.dispose();
+      if (mjolnirRef.current === hammer) mjolnirRef.current = null;
     };
   }, [sceneReady]);
 
@@ -16990,12 +17208,12 @@ export default function ResumeSpace3D({
       const warmRenderer = rendererRef.current;
       const warmCamera = sceneRef.current.camera;
       if (warmRenderer && warmCamera) {
-        aboutImpactFlash.warmUp(warmRenderer, warmCamera, scene);
+        aboutImpactFlash.warmUp(warmRenderer, warmCamera);
       }
     }
     aboutJourneyRef.current = new AboutJourneyController({
       onRailImpact(point: THREE.Vector3) {
-        aboutImpactFlash.trigger(point);
+        aboutImpactFlash.trigger(point, sceneRef.current.camera);
       },
       hideShip() {
         if (spaceshipRef.current) spaceshipRef.current.visible = false;
@@ -26354,6 +26572,7 @@ export default function ResumeSpace3D({
           techStack={techStack}
           shipLogs={shipLogs}
           cockpitTools={cockpitTools}
+          mjolnir={cockpitMjolnir}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,
