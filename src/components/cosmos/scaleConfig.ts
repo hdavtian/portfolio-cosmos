@@ -414,9 +414,13 @@ export const ORBIT_HOLD_DURATION = 2.0;
 // and re-orient the camera.
 export const ORBIT_ENTRY_DURATION = 4.0;
 
-// Gentle hover drift — amplitude & frequency for a subtle breathing motion
-// so the ship doesn't look frozen.
-export const ORBIT_DRIFT_AMP = 0.06;   // fraction of moon radius — subtle at close range
+// Station-keeping in orbit: a barely visible breathing so the ship doesn't
+// look frozen. Measured in ship lengths, not moon radii: the moon is ~86x
+// the Falcon, and 6% of its radius had the ship wandering ~2.5 of its own
+// lengths. The open-space idle hover (idleShipHover.ts) is separate.
+export const ORBIT_DRIFT_SHIP_LENGTHS = 0.04; // fraction of the ship's length
+/** The ship models are normalized to this length in model space (before FALCON_SCALE). */
+export const SHIP_MODEL_LENGTH = 14;
 export const ORBIT_DRIFT_FREQ = 0.08;  // Hz — very slow breathing
 
 // Camera placement (relative to moon radius):
