@@ -17,6 +17,8 @@ interface Props {
   /** The size the content is laid out at before mapping. */
   width: number;
   height: number;
+  /** It can be read and clicked (zoomed in); otherwise it's only seen. */
+  interactive?: boolean;
   children: React.ReactNode;
 }
 
@@ -44,10 +46,10 @@ function quadTransform(corners: [Point, Point, Point, Point], width: number, hei
   return `matrix3d(${m.map((value) => +value.toFixed(9)).join(",")})`;
 }
 
-const MonitorSurface: React.FC<Props> = ({ corners, width, height, children }) => (
+const MonitorSurface: React.FC<Props> = ({ corners, width, height, interactive = false, children }) => (
   <div
-    className="cockpit-surface"
-    aria-hidden="true"
+    className={`cockpit-surface${interactive ? " is-interactive" : ""}`}
+    aria-hidden={interactive ? undefined : true}
     style={{ width, height, transform: quadTransform(corners, width, height) }}
   >
     {children}

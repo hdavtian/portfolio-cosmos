@@ -115,6 +115,7 @@ export const createFinalizeFocusOnMoon = (deps: {
         droneIntroText: typeof company.droneIntroText === "string" ? company.droneIntroText : undefined,
         sections,
         jobTech,
+        jobSkills: company.jobSkills ?? [],
         projects: company.projects,
         moonPortfolio: getMoonPortfolio ? getMoonPortfolio(company) : null,
         enableDroneCardDock:

@@ -24,8 +24,20 @@ import type { PortfolioCoreSeed, PortfolioSeedMedia, PortfolioSeedVariant } from
  * (`jobTech`) and fly-by memories (`jobMemories`) derived from its skill uses
  * and prose memories, in the shapes the scene has always read.
  */
+export interface JobSkill {
+  slug: string;
+  label: string;
+  highlightMatches: string[];
+  featured: boolean;
+}
+
 export type SpaceJob = Omit<Experience, "jobMemories"> & {
   jobTech: Array<{ label: string; highlightMatches: string[] }>;
+  /**
+   * HD-16: every skill the job used, by slug (the tech stack's own), for the
+   * cockpit's skills lattice; `featured` are the ones shown as moon labels.
+   */
+  jobSkills: JobSkill[];
   jobMemories: Array<{ text: string; type: "tech" | "memory" | "code" }>;
   /** Address of the moon skin picked in the admin (HD-15), if any. */
   moonSkinUrl?: string;
@@ -115,6 +127,12 @@ export function spaceContentFromRelease(release: Release): SpaceContent {
       jobTech: uses
         .filter((use) => use.surfaces.includes("moonLabel"))
         .map((use) => ({ label: use.name, highlightMatches: use.highlightMatches })),
+      jobSkills: uses.map((use) => ({
+        slug: use.technologySlug,
+        label: use.name,
+        highlightMatches: use.highlightMatches,
+        featured: use.surfaces.includes("moonLabel"),
+      })),
       jobMemories: [
         ...entry.jobMemories.map((memory) => ({ text: memory.text, type: asMemoryType(memory.style) })),
         ...uses
