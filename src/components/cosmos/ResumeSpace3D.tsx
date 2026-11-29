@@ -7338,6 +7338,8 @@ export default function ResumeSpace3D({
     }
     return subjects;
   }, []);
+  // HD-16: the Falcon, whose motion the pilot feels in the cockpit.
+  const getCockpitShip = useCallback(() => spaceshipRef.current, []);
   const cockpitViewer = useMemo<ViewerProps>(
     () => ({
       getScene: () => sceneRef.current.scene ?? null,
@@ -26323,7 +26325,7 @@ export default function ResumeSpace3D({
           getHoloBodies={getHoloBodies}
           getShipHeading={getShipHeading}
           viewer={cockpitViewer}
-          travelPhase={navigationTravelPhase}
+          getShip={getCockpitShip}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,

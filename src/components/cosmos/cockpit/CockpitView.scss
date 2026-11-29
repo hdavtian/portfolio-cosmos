@@ -50,18 +50,24 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
-// The console and the seats, in front of the walls. When the ship surges the
-// pilot's head goes back and they shrink toward the middle of the windshield
-// (--push > 0), more for the nearer seats; braking, they grow. Against the
-// mouse they slide a little farther than the walls do, as near things do.
+// The console and the seats, in front of the walls, moved by what the pilot
+// feels (usePilotMotion sets --surge, --sway, --heave each frame, already
+// smoothed): speeding up they shrink toward the middle of the windshield,
+// braking they grow, turning and climbing they slide. Against the mouse they
+// slide a little farther than the walls do, as near things do.
 .cockpit-layer {
   position: absolute;
   pointer-events: none;
-  --depth-scale: 0.012;
+  // Per layer: how much it scales with the surge, and how far it slides (with
+  // the mouse, a turn, a climb). The seats are nearer, so they move more.
+  --depth-scale: 0.025;
   --depth-slide: 4px;
-  transform: translate(calc(var(--mx, 0) * var(--depth-slide) * -1), calc(var(--my, 0) * var(--depth-slide) * -0.5))
-    scale(calc(1 - var(--push, 0) * var(--depth-scale)));
-  transition: transform 1.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+  --motion-slide: 10px;
+  transform: translate(
+      calc(var(--mx, 0) * var(--depth-slide) * -1 + var(--sway, 0) * var(--motion-slide)),
+      calc(var(--my, 0) * var(--depth-slide) * -0.5 + var(--heave, 0) * var(--motion-slide))
+    )
+    scale(calc(1 - var(--surge, 0) * var(--depth-scale)));
 
   img {
     display: block;
@@ -104,8 +110,9 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 }
 
 .cockpit-layer--chairs {
-  --depth-scale: 0.03;
+  --depth-scale: 0.06;
   --depth-slide: 12px;
+  --motion-slide: 26px;
 }
 
 // ---- hotspots: invisible areas that glow and name themselves on hover ----

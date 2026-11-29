@@ -12,6 +12,8 @@ import MonitorSurface, { type Point } from "./MonitorSurface";
 import CockpitScanner from "./CockpitScanner";
 import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
 import { setMainViewMode } from "./holoChart3D";
+import { usePilotMotion } from "./usePilotMotion";
+import type * as THREE from "three";
 import type { HoloBody } from "./CockpitHoloMap";
 import "../MoonOrbitHtmlLayout.scss";
 import "./CockpitView.scss";
@@ -41,10 +43,9 @@ type Glitch = "static" | "bars" | "rgb" | "matrix";
 const PANORAMA = "/textures/cockpit/falcon-plate.webp";
 
 // The console and the seats stand in front of the walls, as their own
-// layers (panorama pixels), so they can move against them: when the ship
-// surges, the pilot's head is pushed back and the near things shrink toward
-// the middle of the view a little more than the far ones; when it brakes,
-// they grow. The walls and windshield don't move.
+// layers (panorama pixels), so they can move against them with what the pilot
+// feels of the ship's motion (usePilotMotion). The walls and windshield don't
+// move.
 type Depth = "console" | "chairs";
 const LAYERS: Array<{ depth: Depth; src: string; rect: Rect; alt: string }> = [
   { depth: "console", src: "/textures/cockpit/falcon-console.webp", rect: { x: 856, y: 408, w: 458, h: 242 }, alt: "" },
@@ -52,12 +53,7 @@ const LAYERS: Array<{ depth: Depth; src: string; rect: Rect; alt: string }> = [
 ];
 // Where everything recedes toward: the middle of the windshield.
 const VANISH = { x: 1086, y: 300 };
-// How far the head moves for each stage of a trip (+ back, - forward).
-const HEAD_PUSH: Record<string, number> = {
-  transit_cruise: 0.35,
-  lightspeed_engaged: 1,
-  arrival_approach: -0.45,
-};
+
 // The panorama's own size; everything on it is placed in these pixels.
 const PANO_W = 2172;
 const PANO_H = 724;
@@ -206,8 +202,8 @@ interface Props {
   /** The moon's details for the ship's computer; null away from a moon. */
   content: OverlayContent | null;
   stage: CockpitStage;
-  /** Where the trip is, so the pilot is pushed back on the surge and forward on braking. */
-  travelPhase?: string;
+  /** The Falcon, whose motion the pilot feels (the console and seats move with it). */
+  getShip?: () => THREE.Object3D | null;
   /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
   gone?: boolean;
   onLeave: () => void;
@@ -233,9 +229,10 @@ const CockpitView: React.FC<Props> = ({
   getHoloBodies,
   getShipHeading,
   viewer,
-  travelPhase,
+  getShip,
 }) => {
   const [view, setView] = useState<View>("front");
+  const layerRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [moving, setMoving] = useState(false);
   // How long the current camera move takes, so the transform eases over it.
   const [moveMs, setMoveMs] = useState(PAN_MS);
@@ -468,6 +465,8 @@ const CockpitView: React.FC<Props> = ({
   });
 
   const at = placement(view, size.w, size.h);
+  // The pilot feels the ship move: the console and seats show it.
+  usePilotMotion(getShip, layerRefs, stage === "inside" && !gone);
   // Zoomed into a monitor, the universe behind shows only through whatever
   // windshield glass is in the window (allowing for the drift): none, and it
   // isn't drawn; a sliver at the edge, and it's drawn at a quarter rate.
@@ -547,7 +546,6 @@ const CockpitView: React.FC<Props> = ({
       aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
       onPointerLeave={() => setNear(null)}
-      style={{ "--push": HEAD_PUSH[travelPhase ?? ""] ?? 0 } as React.CSSProperties}
     >
       <div className="cockpit-drift">
         <div
@@ -568,9 +566,12 @@ const CockpitView: React.FC<Props> = ({
             />
           ))}
           {/* The console and the seats, in front of the walls. */}
-          {LAYERS.map((layer) => (
+          {LAYERS.map((layer, index) => (
             <div
               key={layer.depth}
+              ref={(element) => {
+                layerRefs.current[index] = element;
+              }}
               className={`cockpit-layer cockpit-layer--${layer.depth}`}
               style={{
                 left: layer.rect.x,
