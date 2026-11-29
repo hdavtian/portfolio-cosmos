@@ -9852,6 +9852,31 @@ export default function ResumeSpace3D({
     }, 3600);
   }, []);
 
+  // HD-16: what the pilot can do from the ship's log in the cockpit: the
+  // console tools that show from the seat (the rest take the camera, open
+  // prompts, only print to the developer console, or, like the locate
+  // beacons, can't be seen from inside the Falcon), by readable names.
+  const cockpitToolsRef = useRef<ShipTerminalToolAction[]>([]);
+  const cockpitTools = useMemo(() => {
+    const pick: Array<[string, string, string]> = [
+      ["sd-flyover", "Destroyer fly-over", "The Star Destroyer passes overhead"],
+      ["sd-escort", "Destroyer escort", "It drops in beside the Falcon (best at light speed)"],
+    ];
+    const run = (id: string) => () => cockpitToolsRef.current.find((tool) => tool.id === id)?.onRun();
+    return [
+      ...pick.map(([id, label, hint]) => ({ id, label, hint, onRun: run(id) })),
+      {
+        id: "patrol",
+        label: sdPatrolOn ? "Recall the patrol" : "Start the patrol",
+        hint: sdPatrolOn ? "The Destroyer stops roaming" : "The Destroyer roams the system and comes to watch",
+        onRun: toggleSdPatrol,
+      },
+    ];
+  }, [sdPatrolOn, toggleSdPatrol]);
+  // The tools themselves are the console's (declared just below).
+  useEffect(() => {
+    cockpitToolsRef.current = terminalToolActions;
+  });
   const terminalToolActions = useMemo<ShipTerminalToolAction[]>(() => {
     const invoke = (name: string, ...args: unknown[]) => {
       const registry = window as unknown as Record<string, unknown>;
@@ -26327,6 +26352,8 @@ export default function ResumeSpace3D({
           viewer={cockpitViewer}
           getShip={getCockpitShip}
           techStack={techStack}
+          shipLogs={shipLogs}
+          cockpitTools={cockpitTools}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,

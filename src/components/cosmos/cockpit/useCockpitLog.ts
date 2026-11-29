@@ -1,0 +1,112 @@
+import { useEffect, useRef, useState } from "react";
+import type { CockpitLogEntry } from "./CockpitLog";
+import type { HoloBody } from "./CockpitHoloMap";
+
+/**
+ * HD-16: the ship's log as the cockpit shows it. The universe's own log is
+ * mostly for developers (camera traces, debug channels, tool calls), so only
+ * its flight events come through; the cockpit adds what it sees itself: the
+ * Star Destroyer's patrol, moving from one thing to the next, and contacts
+ * (the Destroyer close by, then gone). Kept for the whole visit, so it
+ * records while you look elsewhere.
+ */
+
+export interface ShipLogLike {
+  id: number;
+  text: string;
+  timestamp: string;
+}
+
+const FLIGHT_EVENTS: Array<[RegExp, CockpitLogEntry["kind"]]> = [
+  [/^Setting course for /, "nav"],
+  [/^Lightspeed engaged/, "nav"],
+  [/^Navigation ready/, "nav"],
+  [/^Stable orbit established/, "orbit"],
+  [/^Orbit departed/, "orbit"],
+  [/^Departing orbit/, "orbit"],
+  [/^Orbit hold/, "orbit"],
+  [/^Systems online/, "system"],
+];
+
+/** Within this (world units) the Destroyer is a contact; it's lost past the second. */
+const CONTACT_RANGE = 400;
+const CONTACT_LOST = 460;
+const MAX_ENTRIES = 200;
+
+const clock = () =>
+  new Date().toLocaleTimeString("en-US", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+export function useCockpitLog(options: {
+  shipLogs?: ShipLogLike[];
+  patrol?: { on: boolean; describe: () => string };
+  getBodies?: () => HoloBody[];
+}) {
+  const { shipLogs, patrol, getBodies } = options;
+  const [entries, setEntries] = useState<CockpitLogEntry[]>([]);
+  const nextId = useRef(1);
+  const seenShipLog = useRef(new Set<number>());
+
+  const add = (text: string, kind: CockpitLogEntry["kind"], time = clock()) => {
+    const entry: CockpitLogEntry = { id: nextId.current++, time, text, kind };
+    setEntries((list) => [...list, entry].slice(-MAX_ENTRIES));
+  };
+  const addRef = useRef(add);
+  useEffect(() => {
+    addRef.current = add;
+  });
+
+  // The universe's flight events (those from before the cockpit opened too).
+  useEffect(() => {
+    for (const log of shipLogs ?? []) {
+      if (seenShipLog.current.has(log.id)) continue;
+      seenShipLog.current.add(log.id);
+      const match = FLIGHT_EVENTS.find(([pattern]) => pattern.test(log.text));
+      if (match) addRef.current(log.text.replace(/\s+—\s+/g, " · "), match[1], log.timestamp);
+    }
+  }, [shipLogs]);
+
+  // The patrol: switched on or off, and each new thing it does.
+  const patrolOn = patrol?.on ?? false;
+  const wasOn = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (wasOn.current !== null && wasOn.current !== patrolOn) {
+      addRef.current(patrolOn ? "Destroyer patrol on" : "Destroyer patrol off", "patrol");
+    }
+    wasOn.current = patrolOn;
+  }, [patrolOn]);
+  const latest = useRef({ patrol, getBodies });
+  useEffect(() => {
+    latest.current = { patrol, getBodies };
+  });
+  useEffect(() => {
+    let lastDoing = "";
+    let inContact = false;
+    const timer = window.setInterval(() => {
+      const { patrol: p, getBodies: bodiesNow } = latest.current;
+      if (p?.on) {
+        const doing = p.describe();
+        if (doing && doing !== lastDoing && doing !== "Patrol off" && doing !== "Starting patrol") {
+          addRef.current(`Destroyer: ${doing}`, "patrol");
+        }
+        lastDoing = doing;
+      } else {
+        lastDoing = "";
+      }
+      const bodies = bodiesNow?.() ?? [];
+      const ship = bodies.find((body) => body.kind === "ship");
+      const destroyer = bodies.find((body) => body.kind === "destroyer");
+      const distance =
+        ship && destroyer ? Math.hypot(destroyer.x - ship.x, destroyer.y - ship.y, destroyer.z - ship.z) : Infinity;
+      if (!inContact && distance < CONTACT_RANGE) {
+        inContact = true;
+        addRef.current(`Contact: Star Destroyer at ${Math.round(distance).toLocaleString("en-US")}u`, "contact");
+      } else if (inContact && distance > CONTACT_LOST) {
+        inContact = false;
+        addRef.current("Contact lost: Star Destroyer", "contact");
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return entries;
+}

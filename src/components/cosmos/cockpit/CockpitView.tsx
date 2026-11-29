@@ -12,6 +12,8 @@ import MonitorSurface, { type Point } from "./MonitorSurface";
 import CockpitScanner from "./CockpitScanner";
 import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
 import CockpitSkillsLattice from "./CockpitSkillsLattice";
+import CockpitLog, { type CockpitTool } from "./CockpitLog";
+import { useCockpitLog, type ShipLogLike } from "./useCockpitLog";
 import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { JobSkill } from "../spaceContent";
 import { setMainViewMode } from "./holoChart3D";
@@ -36,9 +38,10 @@ import "./CockpitView.scss";
 export type CockpitStage = "approach" | "inside" | "leaving";
 // The two monitors: the Falcon schematic on the left wall (the ship's
 // computer) and the big one on the right wall (the navicomputer).
-type View = "front" | "left" | "right" | "monitor" | "navmonitor" | "scanner";
-type CloseUp = "monitor" | "navmonitor" | "scanner";
-const isCloseUp = (view: View): view is CloseUp => view === "monitor" || view === "navmonitor" || view === "scanner";
+type View = "front" | "left" | "right" | "monitor" | "navmonitor" | "scanner" | "console";
+type CloseUp = "monitor" | "navmonitor" | "scanner" | "console";
+const isCloseUp = (view: View): view is CloseUp =>
+  view === "monitor" || view === "navmonitor" || view === "scanner" || view === "console";
 type Program = "portfolio" | "narrative" | "tech";
 // The screen's glitches between programs: the details view's own effects.
 type Glitch = "static" | "bars" | "rgb" | "matrix";
@@ -80,7 +83,17 @@ const NAV_MONITOR_SCREEN: Rect = { x: 1653, y: 258, w: 369, h: 188 };
 // The small radar screen beside the Falcon monitor: the viewer runs on it.
 const SCANNER_MONITOR: Rect = { x: 462, y: 266, w: 136, h: 140 };
 const SCANNER_SCREEN: Rect = { x: 474, y: 277, w: 112, h: 117 };
-const CLOSE_UPS: Record<CloseUp, Rect> = { monitor: MONITOR, navmonitor: NAV_MONITOR, scanner: SCANNER_MONITOR };
+// The screen in the console between the seats: the ship's log runs on it.
+// Its glass, corner by corner (panorama pixels), measured on the console layer.
+const CONSOLE_MONITOR: Rect = { x: 985, y: 405, w: 205, h: 95 };
+const CONSOLE_CORNERS: [Point, Point, Point, Point] = [[1014, 420], [1162, 420], [1173, 490], [999, 490]];
+const CONSOLE_SCREEN: Rect = { x: 999, y: 420, w: 174, h: 70 };
+const CLOSE_UPS: Record<CloseUp, Rect> = {
+  monitor: MONITOR,
+  navmonitor: NAV_MONITOR,
+  scanner: SCANNER_MONITOR,
+  console: CONSOLE_MONITOR,
+};
 
 // The monitors' glass, corner by corner (top-left, top-right, bottom-right,
 // bottom-left, panorama pixels), and the size their live content is laid out
@@ -116,7 +129,7 @@ const DRIFT_ROOM = 24;
 
 // Hotspots, in panorama pixels, and the view each belongs to.
 const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: string }> = [
-  { id: "console", view: "front", rect: { x: 869, y: 429, w: 429, h: 81 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "console", view: "front", rect: { x: 985, y: 408, w: 205, h: 92 }, label: "Ship's log", hint: "Flight log and tools" },
   { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 238, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
   { id: "scanner", view: "left", rect: { x: 458, y: 252, w: 144, h: 165 }, label: "Viewer", hint: "Look at the ship, moons, the Destroyer" },
   { id: "navmonitor", view: "right", rect: NAV_MONITOR, label: "Navicomputer", hint: "Chart and plot a course" },
@@ -205,6 +218,10 @@ interface Props {
   /** The moon's details for the ship's computer; null away from a moon. */
   content: OverlayContent | null;
   stage: CockpitStage;
+  /** The universe's log; its flight events go in the ship's log. */
+  shipLogs?: ShipLogLike[];
+  /** What the pilot can do from the ship's log (Tools). */
+  cockpitTools?: CockpitTool[];
   /** The tech stack, for the tech screen's skills lattice. */
   techStack?: TechStackTreeNode[];
   /** The Falcon, whose motion the pilot feels (the console and seats move with it). */
@@ -236,6 +253,8 @@ const CockpitView: React.FC<Props> = ({
   viewer,
   getShip,
   techStack,
+  shipLogs,
+  cockpitTools = [],
 }) => {
   const [view, setView] = useState<View>("front");
   const layerRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -390,6 +409,19 @@ const CockpitView: React.FC<Props> = ({
     else if (view !== "scanner") go("left", PAN_MS, () => go("scanner", ZOOM_MS));
   }, [go, moving, viewer, view]);
 
+  /** Zoom into the screen in the console, where the ship's log runs. */
+  const openLog = useCallback(() => {
+    if (moving) return;
+    if (view === "front") go("console", ZOOM_MS);
+    else if (view !== "console") go("front", PAN_MS, () => go("console", ZOOM_MS));
+  }, [go, moving, view]);
+
+  /** Out of the ship's log, back to the windshield. */
+  const leaveLog = useCallback(() => {
+    if (moving || view !== "console") return;
+    go("front", ZOOM_MS);
+  }, [go, moving, view]);
+
   /** Out of the viewer, back to the left wall. */
   const leaveViewer = useCallback(() => {
     if (moving || view !== "scanner") return;
@@ -428,6 +460,8 @@ const CockpitView: React.FC<Props> = ({
             ? { left: { to: "right", label: "Systems" }, right: { to: "right", label: "Systems" } }
             : view === "scanner"
               ? { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } }
+              : view === "console"
+                ? { left: { to: "front", label: "Windshield" }, right: { to: "front", label: "Windshield" } }
             : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
   const turn = (side: "left" | "right") => {
     const target = turns[side];
@@ -435,6 +469,7 @@ const CockpitView: React.FC<Props> = ({
     if (view === "monitor") leaveComputer();
     else if (view === "navmonitor") leaveNavComputer();
     else if (view === "scanner") leaveViewer();
+    else if (view === "console") leaveLog();
     else go(target.to, PAN_MS);
   };
   /** From the keyboard: light the side's zone for a moment, then go. */
@@ -471,6 +506,7 @@ const CockpitView: React.FC<Props> = ({
         if (view === "monitor") leaveComputer();
         else if (view === "navmonitor") leaveNavComputer();
         else if (view === "scanner") leaveViewer();
+        else if (view === "console") leaveLog();
         else if (view !== "front") go("front", PAN_MS);
         else onLeave();
       } else if (event.key === "ArrowLeft") {
@@ -484,6 +520,12 @@ const CockpitView: React.FC<Props> = ({
   });
 
   const at = placement(view, size.w, size.h);
+  // The ship's log, kept for the whole visit.
+  const logEntries = useCockpitLog({
+    shipLogs,
+    patrol: navConsole?.destroyerPatrol,
+    getBodies: getHoloBodies,
+  });
   // The pilot feels the ship move: the console and seats show it.
   usePilotMotion(getShip, layerRefs, stage === "inside" && !gone);
   // Zoomed into a monitor, the universe behind shows only through whatever
@@ -518,6 +560,7 @@ const CockpitView: React.FC<Props> = ({
   };
   const programLayout = zoomedSize(MONITOR_SCREEN, "monitor");
   const navLayout = zoomedSize(NAV_MONITOR_SCREEN, "navmonitor");
+  const logLayout = zoomedSize(CONSOLE_SCREEN, "console");
   const showNavScreen = view === "right" || (view === "navmonitor" && moving);
   const shownProgram: Program | null = content ? (program ?? lastProgram ?? programs[0] ?? null) : null;
   /** A program as seen from across the cockpit: the real thing, for looking at only. */
@@ -610,6 +653,18 @@ const CockpitView: React.FC<Props> = ({
               {/* The console's backlight: a slow green swell behind it, every few seconds. */}
               {layer.depth === "console" && <span className="cockpit-backlight" aria-hidden="true" />}
               <img src={layer.src} alt={layer.alt} draggable={false} />
+              {/* The ship's log, on the console's own screen (it moves with the console). */}
+              {layer.depth === "console" && (
+                <MonitorSurface
+                  corners={
+                    CONSOLE_CORNERS.map(([x, y]) => [x - layer.rect.x, y - layer.rect.y]) as [Point, Point, Point, Point]
+                  }
+                  {...logLayout}
+                  interactive={view === "console" && !moving}
+                >
+                  <CockpitLog entries={logEntries} tools={cockpitTools} active={view === "console" && !moving} />
+                </MonitorSurface>
+              )}
               {layer.depth === "console" &&
                 CONSOLE_LIGHTS.map((light, i) => (
                   <i
@@ -663,7 +718,15 @@ const CockpitView: React.FC<Props> = ({
               type="button"
               className="cockpit-spot"
               style={onScreen(spot.rect, at)}
-              onClick={spot.id === "navmonitor" ? openNavComputer : spot.id === "scanner" ? openViewer : openComputer}
+              onClick={
+                spot.id === "navmonitor"
+                  ? openNavComputer
+                  : spot.id === "scanner"
+                    ? openViewer
+                    : spot.id === "console"
+                      ? openLog
+                      : openComputer
+              }
             >
               <span className="cockpit-spot__label">
                 <b>{spot.label}</b>
