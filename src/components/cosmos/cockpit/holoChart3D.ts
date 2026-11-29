@@ -84,7 +84,7 @@ const R = 10;
 const PIN_REFERENCE_DISTANCE = 13;
 /** Every marker stands the same height above its real place (at the fit view). */
 const LIFT = 0.6;
-/** The picked destination's path: points along its arc, pulses running it, each pulse's trail. */
+/** The picked destination's path: points along its line, pulses running it, each pulse's trail. */
 const PATH_POINTS = 48;
 const PATH_PULSES = 3;
 const PATH_TRAIL = 7;
@@ -148,7 +148,7 @@ export class HoloChart3D {
   private readonly nodes = new Map<string, Node>();
   private readonly route: THREE.Line;
   private routeEnds: [Node, Node] | null = null;
-  /** The picked destination's path: a faint arc and pulses of light running it, again and again. */
+  /** The picked destination's path: a faint line and pulses of light running it, again and again. */
   private readonly path: THREE.Line;
   private readonly pathPulses: THREE.Points;
   private pathEnds: [Node, Node] | null = null;
@@ -761,18 +761,17 @@ export class HoloChart3D {
     this.pathPulses.visible = this.pathEnds !== null;
   }
 
-  /** The arc from the Falcon to the picked destination, rising with its length. */
-  private shapePath(k: number) {
+  /**
+   * The straight line from the Falcon to the picked destination: the way
+   * the autopilot flies it (it turns to face the target, then goes).
+   */
+  private shapePath() {
     if (!this.pathEnds) return;
     const [from, to] = this.pathEnds;
     const start = this.pathCurve.v0.copy(from.top);
     const end = this.pathCurve.v2.copy(to.top);
-    const length = start.distanceTo(end);
-    this.pathCurve.v1
-      .copy(start)
-      .add(end)
-      .multiplyScalar(0.5)
-      .add(new THREE.Vector3(0, length * 0.22 + LIFT * k, 0));
+    // The control point at the middle: the curve is the straight line.
+    this.pathCurve.v1.copy(start).add(end).multiplyScalar(0.5);
     const line = this.path.geometry.getAttribute(
       "position",
     ) as THREE.BufferAttribute;
@@ -782,7 +781,7 @@ export class HoloChart3D {
       line.setXYZ(i, at.x, at.y, at.z);
     }
     line.needsUpdate = true;
-    // Pulses run the arc from the Falcon, again and again, each with a trail,
+    // Pulses run the line from the Falcon, again and again, each with a trail,
     // fading in as they leave and out as they arrive.
     const positions = this.pathPulses.geometry.getAttribute(
       "position",
@@ -811,7 +810,7 @@ export class HoloChart3D {
     colors.needsUpdate = true;
   }
 
-  /** Where the picked destination's distance goes: the top of its arc, on screen. */
+  /** Where the picked destination's distance goes: the middle of its line, on screen. */
   pathLabelPoint(
     width: number,
     height: number,
@@ -911,7 +910,7 @@ export class HoloChart3D {
       node.shadow.scale.setScalar((RADIUS[node.kind] / 0.22) * 0.7 * k);
       node.top.set(node.group.position.x, y, node.group.position.z);
     }
-    this.shapePath(k);
+    this.shapePath();
     this.updateBeacons(k);
     // The course line follows the markers it joins.
     if (this.route.visible && this.routeEnds) {
