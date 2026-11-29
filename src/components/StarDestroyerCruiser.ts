@@ -1,42 +1,32 @@
 /**
- * StarDestroyerCruiser — Autonomous cruising AI for the Star Destroyer
+ * StarDestroyerCruiser: the Star Destroyer's patrol (HD-16).
  *
- * Maneuvers like a super-carrier at sea: slow, ponderous turns and
- * gentle acceleration within planet/moon systems.  For inter-planet
- * travel it engages lightspeed (dramatic speed ramp-up).
+ * With the patrol on, the Destroyer roams the universe on its own: it visits
+ * planets, moons and the other destinations, holding station a respectful
+ * distance off each for a random while; now and then it comes to where the
+ * Falcon is, stops at a distance and turns to watch it, then moves on.
  *
- * Behavior loop:
- *   1. Patrol locally around current planet/moon (carrier maneuvers)
- *   2. After a few local patrols, pick a new planet/moon destination
- *   3. Turn toward destination, engage lightspeed
- *   4. Decelerate into new system, resume local patrol
+ * It moves like a very large ship: turns ease in and out (angular speed
+ * builds up and winds down) and it banks into them; it creeps forward while
+ * aligning, and crosses between destinations at light speed, dropping out
+ * short of where it's going and closing the last stretch at sublight. Turned
+ * on, it arrives out of light speed; turned off, it turns away, jumps and is
+ * gone (parked out of the universe).
  *
- * Console commands (set up in ResumeSpace3D.tsx):
- *   sendSD('experience')   — send to a specific planet/moon
- *   sdStatus()             — show current state
+ * Everything is time-based (per second), so it flies the same at any frame
+ * rate. The scripted moments (the intro fly-over, the lightspeed escort) and
+ * Skills take the ship over while they run; the patrol resumes from wherever
+ * they leave it (resumeHere).
+ *
+ * Console (ResumeSpace3D.tsx): sendSD('name'), sdStatus(), sdAutonomyOn(),
+ * sdAutonomyOff().
  */
 
 import * as THREE from "three";
 import {
-  SD_LOCAL_PATROL_RADIUS,
-  SD_LOCAL_PATROL_HEIGHT,
-  SD_LOCAL_CRUISE_SPEED,
-  SD_LOCAL_ACCEL,
-  SD_LOCAL_DECEL,
-  SD_LOCAL_TURN_RATE,
-  SD_LOCAL_IDLE_MIN,
-  SD_LOCAL_IDLE_MAX,
-  SD_LOCAL_PATROLS_MIN,
-  SD_LOCAL_PATROLS_MAX,
-  SD_LIGHTSPEED,
-  SD_LIGHTSPEED_DECEL_DIST,
-  SD_LIGHTSPEED_LERP,
-  SD_LIGHTSPEED_ARRIVAL,
-  SD_WAYPOINT_ARRIVE,
   SD_ENGINE_LIGHT_BASE,
   SD_ENGINE_LIGHT_RANGE,
   SD_ENGINE_LIGHT_LIGHTSPEED,
-  SD_JUMP_TURN_RATE,
   SD_CONE_FADE_IN_SECS,
   SD_CONE_FADE_OUT_SECS,
   SD_CONE_MAX_OPACITY,
@@ -44,228 +34,304 @@ import {
 
 // ── Types ────────────────────────────────────────────────────────
 
-/** A celestial body the SD can visit */
+/** A place the Destroyer can visit. */
 export interface SDDestination {
   name: string;
-  getWorldPosition: () => THREE.Vector3;  // live position (orbiting bodies move)
+  /** Live position (orbiting bodies move). */
+  getWorldPosition: () => THREE.Vector3;
+  /** What it is, for how far off to hold station. */
+  kind?: "planet" | "moon" | "anchor";
+  /** Its radius (world units), for how far off to hold station. */
+  radius?: number;
+  /** Whether it can be visited right now (an anchor that isn't built yet can't). */
+  available?: () => boolean;
 }
 
-type LocalState = "idle_drift" | "turning" | "cruising" | "decelerating";
+/** What the patrol needs from the universe around it. */
+export interface SDPatrolHooks {
+  /** The Falcon, to come and observe it now and then. */
+  getFalcon?: () => THREE.Object3D | null;
+  /** True while the Falcon is at light speed (it isn't visited then). */
+  isFalconTraveling?: () => boolean;
+  /** Put the ship away, out of the universe (after it leaves). */
+  park?: () => void;
+  /** Bring the ship to its true size (it's tiny while parked). */
+  useTrueScale?: () => void;
+}
 
-type HighLevelState =
-  | "local_patrol"       // patrolling around current destination
-  | "turning_to_jump"    // aligning heading for lightspeed
-  | "lightspeed"         // inter-planet travel
-  | "decelerating_jump"  // slowing down into destination system
-  ;
+type State =
+  | "offline" // parked out of the universe, not patrolling
+  | "approach" // sublight, closing on its hold point
+  | "holding" // station-keeping, watching what it visits
+  | "align" // turning toward the next destination before the jump
+  | "jump" // light speed
+  | "leaving"; // turned off: jumping out of the universe
+
+// ── Tuning ───────────────────────────────────────────────────────
+
+/** Turns: top angular speed and how fast it builds (radians/s, /s²). */
+const TURN_MAX = 0.2; // ~11°/s
+const TURN_ACCEL = 0.07;
+/** Banking into turns, at most this much. */
+const BANK_MAX = THREE.MathUtils.degToRad(8);
+/** Sublight: top speed, acceleration, braking (units/s, /s²). */
+const SUBLIGHT_MAX = 9;
+const SUBLIGHT_ACCEL = 1.4;
+const SUBLIGHT_BRAKE = 1.1;
+/** Creeping forward while it aligns for a jump. */
+const ALIGN_CREEP = 1.5;
+/** Aligned within this to jump (radians). */
+const JUMP_ALIGNED = THREE.MathUtils.degToRad(3);
+/** Light speed (units/s) and how quickly it's reached and shed (1/s). */
+const LIGHTSPEED = 4200;
+const LIGHTSPEED_RAMP = 1.1;
+/** Braking out of light speed: speed allowed per unit of distance left (1/s). */
+const LIGHTSPEED_BRAKE = 2.2;
+/** How long it stays at a destination (s). */
+const HOLD_MIN = 20;
+const HOLD_MAX = 60;
+/** How long it watches the Falcon (s), and from how far (units). */
+const OBSERVE_MIN = 18;
+const OBSERVE_MAX = 40;
+const OBSERVE_DISTANCE_MIN = 45;
+const OBSERVE_DISTANCE_MAX = 70;
+/** If the Falcon goes this far from where it was watched, the watching ends. */
+const OBSERVE_LEFT_BEHIND = 450;
+/** The chance a new leg goes to the Falcon. */
+const FALCON_VISIT_CHANCE = 0.25;
+/** Arriving from off-stage when turned on: this far out (units). */
+const ENTRY_DISTANCE = 6000;
+/** Leaving when turned off: jump this long (s), then park. */
+const LEAVE_SECONDS = 3.5;
+/** Parked ships sit far below the universe; above this, it's out in it. */
+const IN_UNIVERSE_Y = -50_000;
+
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 // ── Class ────────────────────────────────────────────────────────
 
 export class StarDestroyerCruiser {
   private mesh: THREE.Group;
-  private enabled = true;
+  private hooks: SDPatrolHooks = {};
 
-  // ── High-level navigation ──
-  private hlState: HighLevelState = "local_patrol";
+  private state: State = "offline";
   private destinations: SDDestination[] = [];
-  private currentDest: SDDestination | null = null;
-  private nextDest: SDDestination | null = null;
-  private localPatrolCount = 0;
-  private localPatrolTarget: number;  // how many local patrols before moving on
+  /** Where it is, or is going (null: the Falcon). */
+  private current: SDDestination | null = null;
+  private target: SDDestination | null = null;
+  private visitingFalcon = false;
 
-  // ── Local patrol state (carrier maneuvers) ──
-  private localState: LocalState = "idle_drift";
-  private currentSpeed = 0;
-  private waypoint: THREE.Vector3 | null = null;
+  /** Hold point offset from the target's centre (kept as the target moves). */
+  private holdOffset = new THREE.Vector3();
+  private holdTimer = 0;
+  private holdDuration = 30;
+  private observedFrom = new THREE.Vector3();
+  private leaveTimer = 0;
+  private leaveDirection = new THREE.Vector3();
 
-  // ── Heading & banking ──
+  private speed = 0; // units/s along the ship's forward
+  private turnRate = 0; // current angular speed (rad/s)
+  private bank = 0;
+
   private headingQuat = new THREE.Quaternion();
-  private currentBank = 0;
-
-  // ── Idle timing ──
-  private idleTimer = 0;
-  private idleDuration: number;
-
-  // ── Ambient drift ──
+  private forwardOffset: THREE.Quaternion;
+  private localForward: THREE.Vector3;
+  private bankSign: number;
   private driftOffset = new THREE.Vector3();
 
-  // ── Forward offset (model orientation) ──
-  private forwardOffset: THREE.Quaternion;
-  private _localForward: THREE.Vector3;
-  private _bankSign: number;
-
-  // ── Lightspeed state ──
-  private lightspeedSpeed = 0;  // current interpolated speed during jump
-
-  // ── Hyperspace cone effect ──
+  // Hyperspace cone.
   private jumpCone: THREE.Mesh | null = null;
-  private jumpConeMat: THREE.MeshBasicMaterial | null = null;
-  private coneTimer = 0;           // seconds since cone became active
-  private coneFading = false;      // true = fading out after jump
-  private coneFadeTimer = 0;       // seconds since fade-out started
+  private jumpConeMat: THREE.Material | null = null;
+  /** The wake's flow: its streaks run faster as the jump comes. */
+  private wakeTime = 0;
+  private coneTimer = 0;
+  private coneFading = false;
+  private coneFadeTimer = 0;
 
-  // ── Reusable temp objects ──
+  // Scratch.
   private _forward = new THREE.Vector3();
-  private _toTarget = new THREE.Vector3();
+  private _to = new THREE.Vector3();
+  private _point = new THREE.Vector3();
   private _targetQuat = new THREE.Quaternion();
-  private _lookMatrix = new THREE.Matrix4();
+  private _look = new THREE.Matrix4();
   private _bankQuat = new THREE.Quaternion();
   private _cross = new THREE.Vector3();
-  private _up = new THREE.Vector3(0, 1, 0);
 
   constructor(mesh: THREE.Group) {
     this.mesh = mesh;
-    this.idleDuration = this.randomIdleDuration();
-    this.localPatrolTarget = this.randomPatrolCount();
-
-    // Read forward offset from mesh
     this.forwardOffset =
       (mesh.userData.forwardOffset as THREE.Quaternion)?.clone() ??
       new THREE.Quaternion();
-
-    this._localForward = new THREE.Vector3(0, 0, -1)
-      .applyQuaternion(this.forwardOffset);
-
-    this._bankSign = this._localForward.z > 0 ? 1 : -1;
-
-    // Initialize heading from current mesh orientation
-    this.headingQuat.copy(this.mesh.quaternion);
+    this.localForward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+      this.forwardOffset,
+    );
+    this.bankSign = this.localForward.z > 0 ? 1 : -1;
+    this.headingQuat.copy(mesh.quaternion);
   }
 
   // ════════════════════════════════════════════════════════════════
   //  PUBLIC API
   // ════════════════════════════════════════════════════════════════
 
+  public setHooks(hooks: SDPatrolHooks): void {
+    this.hooks = hooks;
+  }
+
   /** Attach the hyperspace cone mesh (created externally at scene scale). */
   public setJumpCone(cone: THREE.Mesh): void {
     this.jumpCone = cone;
-    this.jumpConeMat = cone.material as THREE.MeshBasicMaterial;
+    this.jumpConeMat = cone.material as THREE.Material;
     cone.visible = false;
   }
 
-  /** Register all visitable planets/moons. Call once after scene setup. */
+  /** Register the places it can visit. */
   public setDestinations(dests: SDDestination[]): void {
     this.destinations = dests;
-    // Start patrolling near whatever destination is closest
-    if (!this.currentDest && dests.length > 0) {
-      let closest: SDDestination | null = null;
-      let closestDist = Infinity;
-      const pos = this.mesh.position;
-      for (const d of dests) {
-        const dist = pos.distanceTo(d.getWorldPosition());
-        if (dist < closestDist) {
-          closestDist = dist;
-          closest = d;
-        }
-      }
-      this.currentDest = closest;
-    }
   }
 
-  /** Direct the SD to a specific destination by name. Forces immediate jump. */
+  /** Turn the patrol on: it arrives out of light speed (or carries on from where it is). */
+  public start(): void {
+    if (this.state !== "offline" && this.state !== "leaving") return;
+    this.resumeHere();
+  }
+
+  /** Turn the patrol off: it turns away, jumps and is gone. */
+  public stop(): void {
+    if (this.state === "offline" || this.state === "leaving") return;
+    if (!this.inUniverse()) {
+      this.goOffline();
+      return;
+    }
+    // Away from wherever it's facing, a little upward, and out.
+    this.getForward(this.leaveDirection)
+      .addScaledVector(WORLD_UP, 0.25)
+      .normalize();
+    this.state = "leaving";
+    this.leaveTimer = 0;
+    this.coneTimer = 0;
+    this.coneFading = false;
+  }
+
+  /**
+   * Carry on from wherever the ship is now: after a scripted moment or Skills
+   * let it go, or when turned on. Parked, it arrives from off-stage instead.
+   */
+  public resumeHere(): void {
+    if (!this.destinations.length) return;
+    this.hooks.useTrueScale?.();
+    this.headingQuat.copy(this.mesh.quaternion);
+    this.turnRate = 0;
+    this.bank = 0;
+    if (!this.inUniverse()) {
+      this.enterFromOffstage();
+      return;
+    }
+    this.speed = Math.min(this.speed, SUBLIGHT_MAX);
+    this.chooseNext();
+  }
+
+  /** Send it to a named destination now (console: sendSD). */
   public sendTo(name: string): boolean {
-    const target = this.destinations.find(
+    const dest = this.destinations.find(
       (d) => d.name.toLowerCase() === name.toLowerCase(),
     );
-    if (!target) return false;
-
-    this.nextDest = target;
-    // Force immediate jump — interrupt whatever the SD is currently doing
-    this.currentSpeed = 0;
-    this.waypoint = null;
-    this.localState = "idle_drift";
-    this.initiateJump();
+    if (!dest) return false;
+    if (this.state === "offline") this.resumeHere();
+    this.setTarget(dest, false);
+    this.state = "align";
+    this.coneTimer = 0;
     return true;
   }
 
-  /** Main frame update. */
+  /** Main frame update (dt in seconds). */
   public update(deltaTime: number): void {
-    if (!this.enabled) {
+    if (this.state === "offline") {
       if (this.jumpCone) this.jumpCone.visible = false;
       return;
     }
     const dt = Math.min(deltaTime, 0.1);
-
-    // Remove previous drift
     this.mesh.position.sub(this.driftOffset);
 
-    switch (this.hlState) {
-      case "local_patrol":
-        this.updateLocalPatrol(dt);
+    switch (this.state) {
+      case "approach":
+        this.updateApproach(dt);
         break;
-      case "turning_to_jump":
-        this.updateTurningToJump(dt);
+      case "holding":
+        this.updateHolding(dt);
         break;
-      case "lightspeed":
-        this.updateLightspeed(dt);
+      case "align":
+        this.updateAlign(dt);
         break;
-      case "decelerating_jump":
-        this.updateDeceleratingJump(dt);
+      case "jump":
+        this.updateJump(dt);
+        break;
+      case "leaving":
+        this.updateLeaving(dt);
         break;
     }
+    if ((this.state as State) === "offline") return;
 
-    // Compose heading + bank → mesh quaternion
-    this.composeFinalOrientation();
-
-    // Ambient drift (only during local patrol)
-    if (this.hlState === "local_patrol") {
-      this.applyAmbientDrift();
-    } else {
-      this.driftOffset.set(0, 0, 0);
-    }
-
-    // Engine glow
+    this.composeOrientation();
+    if (this.state === "holding") this.applyAmbientDrift();
+    else this.driftOffset.set(0, 0, 0);
     this.updateEngineEffect();
-
-    // Hyperspace cone effect
     this.updateJumpCone(dt);
   }
 
-  /** Enable/disable autonomous SD behavior. */
+  /** Console: sdAutonomyOn() / sdAutonomyOff(). */
   public setEnabled(enabled: boolean): void {
-    this.enabled = enabled;
-    if (!enabled) {
-      this.currentSpeed = 0;
-      this.lightspeedSpeed = 0;
-      this.waypoint = null;
-      this.nextDest = null;
-      this.hlState = "local_patrol";
-      this.localState = "idle_drift";
-      if (this.jumpCone) this.jumpCone.visible = false;
-    }
+    if (enabled) this.start();
+    else this.stop();
   }
 
-  /** Current autonomy mode state. */
   public isEnabled(): boolean {
-    return this.enabled;
+    return this.state !== "offline" && this.state !== "leaving";
   }
 
-  /** Get pure heading quaternion (no bank) for formation matching. */
   public getHeadingQuat(): THREE.Quaternion {
     return this.headingQuat;
   }
 
-  /** Get current speed in units/sec. */
   public getCurrentSpeed(): number {
-    return this.hlState === "lightspeed" || this.hlState === "decelerating_jump"
-      ? this.lightspeedSpeed * 60  // convert per-frame to per-second estimate
-      : this.currentSpeed;
+    return this.speed;
   }
 
-  /** Get true position without ambient drift. */
   public getTruePosition(out: THREE.Vector3): THREE.Vector3 {
     return out.copy(this.mesh.position).sub(this.driftOffset);
   }
 
-  /** Get forward direction vector. */
   public getForwardDirection(out: THREE.Vector3): THREE.Vector3 {
-    return out.copy(this._localForward).applyQuaternion(this.headingQuat);
+    return this.getForward(out);
   }
 
-  /** Get current status for debugging / HUD. */
+  /** What it's doing, in a few words (for the navicomputer). */
+  public describe(): string {
+    const where = this.visitingFalcon
+      ? "the Falcon"
+      : (this.target?.name ?? "deep space");
+    switch (this.state) {
+      case "offline":
+        return "Patrol off";
+      case "leaving":
+        return "Leaving the system";
+      case "align":
+        return `Turning toward ${where}`;
+      case "jump":
+        return `Light speed to ${where}`;
+      case "approach":
+        return this.visitingFalcon
+          ? "Closing on the Falcon"
+          : `Arriving at ${where}`;
+      case "holding":
+        return this.visitingFalcon
+          ? "Observing the Falcon"
+          : `Holding at ${where}`;
+    }
+  }
+
   public getStatus(): {
-    hlState: HighLevelState;
-    localState: LocalState;
+    hlState: string;
+    localState: string;
     speed: number;
     currentDest: string | null;
     nextDest: string | null;
@@ -273,344 +339,358 @@ export class StarDestroyerCruiser {
     destinations: string[];
   } {
     return {
-      hlState: this.hlState,
-      localState: this.localState,
-      speed: this.getCurrentSpeed(),
-      currentDest: this.currentDest?.name ?? null,
-      nextDest: this.nextDest?.name ?? null,
-      localPatrols: `${this.localPatrolCount}/${this.localPatrolTarget}`,
+      hlState: this.state,
+      localState: this.describe(),
+      speed: this.speed,
+      currentDest: this.current?.name ?? null,
+      nextDest: this.visitingFalcon
+        ? "the Falcon"
+        : (this.target?.name ?? null),
+      localPatrols: `${Math.round(this.holdTimer)}/${Math.round(this.holdDuration)}s`,
       destinations: this.destinations.map((d) => d.name),
     };
   }
 
   // ════════════════════════════════════════════════════════════════
-  //  HIGH-LEVEL STATES
+  //  STATES
   // ════════════════════════════════════════════════════════════════
 
-  // ── LOCAL PATROL ───────────────────────────────────────────────
-  // Carrier-like maneuvers around the current planet/moon system.
-
-  private updateLocalPatrol(dt: number): void {
-    switch (this.localState) {
-      case "idle_drift":
-        this.updateIdleDrift(dt);
-        break;
-      case "turning":
-        this.updateTurning(dt);
-        break;
-      case "cruising":
-        this.updateCruising(dt);
-        break;
-      case "decelerating":
-        this.updateDecelerating(dt);
-        break;
+  /** Sublight to the hold point, braking to a stop on it. */
+  private updateApproach(dt: number): void {
+    const hold = this.holdPoint(this._point);
+    const distance = this.mesh.position.distanceTo(hold);
+    this.turnToward(hold, dt);
+    const aligned = this.alignment(hold);
+    // Full speed only once pointed at it; stop on the point.
+    const cap = Math.min(
+      SUBLIGHT_MAX,
+      Math.sqrt(2 * SUBLIGHT_BRAKE * Math.max(0, distance - 0.5)),
+    );
+    this.throttle(aligned > 0.95 ? cap : Math.min(cap, ALIGN_CREEP), dt);
+    this.moveForward(dt);
+    if (distance < 1.5 || (this.speed < 0.15 && distance < 6)) {
+      this.state = "holding";
+      this.holdTimer = 0;
+      this.holdDuration = this.visitingFalcon
+        ? THREE.MathUtils.randFloat(OBSERVE_MIN, OBSERVE_MAX)
+        : THREE.MathUtils.randFloat(HOLD_MIN, HOLD_MAX);
+      if (this.visitingFalcon) this.falconPosition(this.observedFrom);
+      this.current = this.visitingFalcon ? null : this.target;
     }
   }
 
-  private updateIdleDrift(dt: number): void {
-    // Bleed off remaining speed
-    this.currentSpeed = Math.max(
-      this.currentSpeed - SD_LOCAL_DECEL * 0.3 * dt, 0,
-    );
-    if (this.currentSpeed > 0.01) this.moveForward(dt);
-    this.currentBank *= 1 - 2.0 * dt;
-
-    this.idleTimer += dt;
-    if (this.idleTimer >= this.idleDuration) {
-      // Should we jump to another system?
-      if (this.localPatrolCount >= this.localPatrolTarget && this.destinations.length > 1) {
-        this.initiateJump();
+  /** Station-keeping, turned to watch what it's visiting; then on to the next. */
+  private updateHolding(dt: number): void {
+    // Keep to the point (it moves with what it's visiting).
+    const hold = this.holdPoint(this._point);
+    this.mesh.position.lerp(hold, 1 - Math.exp(-0.6 * dt));
+    this.throttle(0, dt);
+    // Face what it's watching.
+    this.turnToward(this.focusPoint(this._to), dt);
+    this.holdTimer += dt;
+    if (this.visitingFalcon) {
+      const falcon = this.falconPosition(this._to);
+      const leftBehind =
+        falcon.distanceTo(this.observedFrom) > OBSERVE_LEFT_BEHIND;
+      if (leftBehind || this.hooks.isFalconTraveling?.()) {
+        this.chooseNext();
         return;
       }
-      // Otherwise pick another local waypoint
-      this.selectLocalWaypoint();
-      this.localState = "turning";
-      this.idleTimer = 0;
     }
+    if (this.holdTimer >= this.holdDuration) this.chooseNext();
   }
 
-  private updateTurning(dt: number): void {
-    if (!this.waypoint) { this.localState = "idle_drift"; return; }
-    this.rotateToward(this.waypoint, dt, SD_LOCAL_TURN_RATE);
-    this.updateThrottle(dt, SD_LOCAL_CRUISE_SPEED * 0.15);
+  /** Turning toward the next destination, creeping forward; jump once aligned. */
+  private updateAlign(dt: number): void {
+    const hold = this.holdPoint(this._point);
+    this.turnToward(hold, dt);
+    this.throttle(ALIGN_CREEP, dt);
     this.moveForward(dt);
-    this.updateBanking(dt);
-    if (this.getAlignment(this.waypoint) > Math.cos(0.15)) {
-      this.localState = "cruising";
-    }
-  }
-
-  private updateCruising(dt: number): void {
-    if (!this.waypoint) { this.localState = "idle_drift"; return; }
-    this.rotateToward(this.waypoint, dt, SD_LOCAL_TURN_RATE);
-    this.updateThrottle(dt, SD_LOCAL_CRUISE_SPEED);
-    this.moveForward(dt);
-    this.currentBank *= 1 - 1.5 * dt;
-    const dist = this.mesh.position.distanceTo(this.waypoint);
-    if (dist < this.calculateDecelDist()) {
-      this.localState = "decelerating";
-    }
-  }
-
-  private updateDecelerating(dt: number): void {
-    if (!this.waypoint) { this.localState = "idle_drift"; return; }
-    this.rotateToward(this.waypoint, dt, SD_LOCAL_TURN_RATE);
-    this.currentSpeed = Math.max(this.currentSpeed - SD_LOCAL_DECEL * dt, 0);
-    this.moveForward(dt);
-    this.currentBank *= 1 - 2.0 * dt;
-    if (this.currentSpeed < 0.1) {
-      this.localState = "idle_drift";
-      this.idleDuration = this.randomIdleDuration();
-      this.idleTimer = 0;
-      this.waypoint = null;
-      this.localPatrolCount++;
-    }
-  }
-
-  // ── TURNING TO JUMP ────────────────────────────────────────────
-  // Align heading toward the destination before engaging lightspeed.
-
-  private updateTurningToJump(dt: number): void {
-    if (!this.nextDest) { this.hlState = "local_patrol"; return; }
-
-    const targetPos = this.nextDest.getWorldPosition();
-    // Use the faster jump turn rate (~5s for a 90° turn)
-    this.rotateToward(targetPos, dt, SD_JUMP_TURN_RATE);
-
-    // Gentle forward drift while turning
-    this.updateThrottle(dt, SD_LOCAL_CRUISE_SPEED * 0.2);
-    this.moveForward(dt);
-    this.updateBanking(dt);
-
-    // Track cone fade-in timer
     this.coneTimer += dt;
-
-    // Aligned enough? Engage lightspeed.
-    const alignment = this.getAlignment(targetPos);
-    if (alignment > Math.cos(0.12)) { // within ~7°
-      this.hlState = "lightspeed";
-      this.lightspeedSpeed = Math.max(this.currentSpeed / 60, 1);
-      this.currentSpeed = 0;
-      // Begin cone fade-out once at full lightspeed
-      this.coneFading = false; // will be set true after a short delay
+    const distance = this.mesh.position.distanceTo(hold);
+    // Close by: no need for light speed.
+    if (distance < 400) {
+      this.state = "approach";
+      return;
+    }
+    if (this.angleTo(hold) < JUMP_ALIGNED && this.turnRate < 0.02) {
+      this.state = "jump";
+      this.coneFading = false;
     }
   }
 
-  // ── LIGHTSPEED ─────────────────────────────────────────────────
-  // Dramatic speed ramp: accelerate to SD_LIGHTSPEED, cruise, decelerate.
-
-  private updateLightspeed(dt: number): void {
-    if (!this.nextDest) { this.hlState = "local_patrol"; return; }
-
-    const targetPos = this.nextDest.getWorldPosition();
-    const dist = this.mesh.position.distanceTo(targetPos);
-
-    // Rotate ship visually toward target (cosmetic heading)
-    this.rotateToward(targetPos, dt, SD_JUMP_TURN_RATE);
-    this.currentBank *= 1 - 3.0 * dt;
-
-    // Ramp up to lightspeed
-    const targetSpeed = dist > SD_LIGHTSPEED_DECEL_DIST
-      ? SD_LIGHTSPEED
-      : SD_LIGHTSPEED * Math.max(dist / SD_LIGHTSPEED_DECEL_DIST, 0.05);
-
-    this.lightspeedSpeed += (targetSpeed - this.lightspeedSpeed) * SD_LIGHTSPEED_LERP;
-
-    // Move TOWARD the target (not just forward) — prevents overshoot
-    // when heading isn't perfectly aligned at these extreme speeds.
-    const moveDir = this._toTarget.copy(targetPos).sub(this.mesh.position).normalize();
-    const moveAmount = Math.min(this.lightspeedSpeed, dist - SD_LIGHTSPEED_ARRIVAL * 0.5);
-    this.mesh.position.addScaledVector(moveDir, Math.max(moveAmount, 0.5));
-
-    // Start cone fade-out once at significant lightspeed
-    if (!this.coneFading && this.lightspeedSpeed > SD_LIGHTSPEED * 0.3) {
+  /** Light speed, straight at the hold point, dropping to sublight near it. */
+  private updateJump(dt: number): void {
+    const hold = this.holdPoint(this._point);
+    const distance = this.mesh.position.distanceTo(hold);
+    this.turnToward(hold, dt);
+    // Allowed speed falls with the distance left, so it brakes smoothly.
+    const wanted = Math.min(
+      LIGHTSPEED,
+      Math.max(SUBLIGHT_MAX, distance * LIGHTSPEED_BRAKE),
+    );
+    this.speed +=
+      (wanted - this.speed) * (1 - Math.exp(-LIGHTSPEED_RAMP * 2 * dt));
+    // Straight at the point (no overshoot at these speeds).
+    this._to.copy(hold).sub(this.mesh.position);
+    const step = Math.min(this.speed * dt, Math.max(0, distance - 0.5));
+    if (distance > 1e-3)
+      this.mesh.position.addScaledVector(this._to.normalize(), step);
+    if (!this.coneFading && this.speed > LIGHTSPEED * 0.3) {
       this.coneFading = true;
       this.coneFadeTimer = 0;
     }
-
-    // Close enough? Start decelerating into the system
-    if (dist < SD_LIGHTSPEED_DECEL_DIST) {
-      this.hlState = "decelerating_jump";
+    if (this.speed <= SUBLIGHT_MAX * 1.5 || distance < 30) {
+      this.speed = Math.min(this.speed, SUBLIGHT_MAX);
+      this.state = "approach";
     }
   }
 
-  // ── DECELERATING JUMP ──────────────────────────────────────────
-  // Gracefully slow down and enter the destination system.
-
-  private updateDeceleratingJump(dt: number): void {
-    if (!this.nextDest) { this.hlState = "local_patrol"; return; }
-
-    const targetPos = this.nextDest.getWorldPosition();
-    const dist = this.mesh.position.distanceTo(targetPos);
-
-    // Keep heading corrections (visual)
-    this.rotateToward(targetPos, dt, SD_JUMP_TURN_RATE);
-    this.currentBank *= 1 - 3.0 * dt;
-
-    // Decelerate proportionally to remaining distance
-    const targetSpeed = SD_LIGHTSPEED * Math.max(dist / SD_LIGHTSPEED_DECEL_DIST, 0.01);
-    this.lightspeedSpeed += (targetSpeed - this.lightspeedSpeed) * SD_LIGHTSPEED_LERP * 2;
-    this.lightspeedSpeed = Math.max(this.lightspeedSpeed, 0.5);
-
-    // Move TOWARD the target — clamp so we don't overshoot
-    const moveDir = this._toTarget.copy(targetPos).sub(this.mesh.position).normalize();
-    const moveAmount = Math.min(this.lightspeedSpeed, dist * 0.8);
-    this.mesh.position.addScaledVector(moveDir, Math.max(moveAmount, 0.1));
-
-    // Arrived?
-    const newDist = this.mesh.position.distanceTo(targetPos);
-    if (newDist < SD_LIGHTSPEED_ARRIVAL || this.lightspeedSpeed < 1) {
-      // Transition to local patrol at new destination
-      this.currentDest = this.nextDest;
-      this.nextDest = null;
-      this.hlState = "local_patrol";
-      this.localState = "idle_drift";
-      this.localPatrolCount = 0;
-      this.localPatrolTarget = this.randomPatrolCount();
-      this.currentSpeed = Math.min(this.lightspeedSpeed, SD_LOCAL_CRUISE_SPEED * 0.5);
-      this.lightspeedSpeed = 0;
-      this.idleDuration = this.randomIdleDuration();
-      this.idleTimer = 0;
-    }
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  //  NAVIGATION HELPERS
-  // ════════════════════════════════════════════════════════════════
-
-  /** Initiate a jump to a new system. Picks random if nextDest not set. */
-  private initiateJump(): void {
-    if (!this.nextDest) {
-      this.nextDest = this.pickRandomDestination();
-    }
-    if (!this.nextDest) {
-      // No valid destinations — keep patrolling
-      this.localPatrolCount = 0;
+  /** Turned off: out at light speed, then parked. */
+  private updateLeaving(dt: number): void {
+    this._point
+      .copy(this.mesh.position)
+      .addScaledVector(this.leaveDirection, 50_000);
+    this.turnToward(this._point, dt);
+    this.leaveTimer += dt;
+    this.coneTimer += dt;
+    // A short turn, then away.
+    if (this.leaveTimer < 1.2) {
+      this.throttle(ALIGN_CREEP * 2, dt);
+      this.moveForward(dt);
       return;
     }
-    this.hlState = "turning_to_jump";
-    this.waypoint = null;
-    // Reset cone effect timers
+    this.speed +=
+      (LIGHTSPEED - this.speed) * (1 - Math.exp(-LIGHTSPEED_RAMP * dt));
+    this.mesh.position.addScaledVector(
+      this.getForward(this._forward),
+      this.speed * dt,
+    );
+    if (!this.coneFading && this.speed > LIGHTSPEED * 0.3) {
+      this.coneFading = true;
+      this.coneFadeTimer = 0;
+    }
+    if (this.leaveTimer >= LEAVE_SECONDS) this.goOffline();
+  }
+
+  // ════════════════════════════════════════════════════════════════
+  //  CHOOSING WHERE TO GO
+  // ════════════════════════════════════════════════════════════════
+
+  /** Pick the next leg: now and then the Falcon, otherwise a random place. */
+  private chooseNext(): void {
+    const falconFree =
+      !!this.hooks.getFalcon?.() && !this.hooks.isFalconTraveling?.();
+    if (
+      falconFree &&
+      !this.visitingFalcon &&
+      Math.random() < FALCON_VISIT_CHANCE
+    ) {
+      this.setTarget(null, true);
+    } else {
+      const candidates = this.destinations.filter(
+        (d) => d !== this.current && (d.available?.() ?? true),
+      );
+      if (!candidates.length) {
+        this.state = "holding";
+        this.holdTimer = 0;
+        this.holdDuration = HOLD_MIN;
+        return;
+      }
+      this.setTarget(
+        candidates[Math.floor(Math.random() * candidates.length)],
+        false,
+      );
+    }
+    this.state = "align";
     this.coneTimer = 0;
     this.coneFading = false;
-    this.coneFadeTimer = 0;
   }
 
-  /** Pick a random destination different from the current one. */
-  private pickRandomDestination(): SDDestination | null {
-    const candidates = this.destinations.filter((d) => d !== this.currentDest);
-    if (candidates.length === 0) return null;
-    return candidates[Math.floor(Math.random() * candidates.length)];
-  }
-
-  /** Select a local waypoint near the current destination. */
-  private selectLocalWaypoint(): void {
-    const center = this.currentDest
-      ? this.currentDest.getWorldPosition()
-      : this.mesh.position.clone();
-
-    const angle = Math.random() * Math.PI * 2;
-    const radius = SD_LOCAL_PATROL_RADIUS * (0.3 + Math.random() * 0.7);
-    const height = (Math.random() - 0.5) * 2 * SD_LOCAL_PATROL_HEIGHT;
-
-    this.waypoint = new THREE.Vector3(
-      center.x + Math.cos(angle) * radius,
-      center.y + height,
-      center.z + Math.sin(angle) * radius,
-    );
-
-    // Ensure minimum travel distance
-    const minDist = 200;
-    if (this.mesh.position.distanceTo(this.waypoint) < minDist) {
-      const dir = this.waypoint.clone().sub(this.mesh.position).normalize();
-      this.waypoint.copy(this.mesh.position).addScaledVector(dir, minDist + Math.random() * 200);
-    }
-  }
-
-  /** Rotate heading toward a target position. */
-  private rotateToward(target: THREE.Vector3, dt: number, turnRate: number): void {
-    this._lookMatrix.lookAt(this.mesh.position, target, this._up);
-    this._targetQuat.setFromRotationMatrix(this._lookMatrix);
-    this._targetQuat.multiply(this.forwardOffset);
-
-    const angle = this.headingQuat.angleTo(this._targetQuat);
-    if (angle < 0.001) return;
-
-    const maxTurn = turnRate * dt;
-    const slerpFactor = Math.min(maxTurn / angle, 1);
-    this.headingQuat.slerp(this._targetQuat, slerpFactor);
-    this.headingQuat.normalize();
-  }
-
-  /** Dot product of forward vs direction to target (1 = aligned). */
-  private getAlignment(target: THREE.Vector3): number {
-    this.getForwardDirection(this._forward);
-    this._toTarget.copy(target).sub(this.mesh.position).normalize();
-    return this._forward.dot(this._toTarget);
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  //  MOVEMENT
-  // ════════════════════════════════════════════════════════════════
-
-  private updateThrottle(dt: number, targetSpeed: number): void {
-    if (this.currentSpeed < targetSpeed) {
-      this.currentSpeed = Math.min(
-        this.currentSpeed + SD_LOCAL_ACCEL * dt, targetSpeed,
+  /**
+   * Aim for a destination (or the Falcon). The hold point is set on the side
+   * it's coming from, a little above, at a distance that suits what it is.
+   */
+  private setTarget(dest: SDDestination | null, falcon: boolean): void {
+    this.target = dest;
+    this.visitingFalcon = falcon;
+    const centre = falcon
+      ? this.falconPosition(this._to)
+      : dest!.getWorldPosition();
+    const from = this._point.copy(this.mesh.position).sub(centre);
+    from.y = 0;
+    if (from.lengthSq() < 1e-6) from.set(1, 0, 0);
+    from.normalize();
+    if (falcon) {
+      // Off to one side of where it comes from, so it doesn't sit in the Falcon's path.
+      from.applyAxisAngle(WORLD_UP, THREE.MathUtils.randFloatSpread(1.2));
+      const d = THREE.MathUtils.randFloat(
+        OBSERVE_DISTANCE_MIN,
+        OBSERVE_DISTANCE_MAX,
       );
+      this.holdOffset
+        .copy(from)
+        .multiplyScalar(d)
+        .addScaledVector(WORLD_UP, d * 0.3);
     } else {
-      this.currentSpeed = Math.max(
-        this.currentSpeed - SD_LOCAL_DECEL * 0.5 * dt, targetSpeed,
-      );
+      const radius = dest!.radius ?? 30;
+      const kind = dest!.kind ?? "planet";
+      const d =
+        kind === "moon"
+          ? radius * 2.4 + THREE.MathUtils.randFloat(20, 50)
+          : kind === "anchor"
+            ? THREE.MathUtils.randFloat(140, 220)
+            : radius * 2.2 + THREE.MathUtils.randFloat(60, 140);
+      this.holdOffset
+        .copy(from)
+        .multiplyScalar(d)
+        .addScaledVector(WORLD_UP, d * 0.25);
     }
+  }
+
+  /** Turned on while parked: drop out of light speed near a random destination. */
+  private enterFromOffstage(): void {
+    const candidates = this.destinations.filter((d) => d.available?.() ?? true);
+    if (!candidates.length) return;
+    const dest = candidates[Math.floor(Math.random() * candidates.length)];
+    const centre = dest.getWorldPosition();
+    // Come in from a random bearing, from far out, already pointed at it.
+    const bearing = Math.random() * Math.PI * 2;
+    const offstage = new THREE.Vector3(
+      Math.cos(bearing),
+      0.15,
+      Math.sin(bearing),
+    ).normalize();
+    this.mesh.position.copy(centre).addScaledVector(offstage, ENTRY_DISTANCE);
+    this.current = null;
+    this.setTarget(dest, false);
+    this.lookAtNow(this.holdPoint(this._point));
+    this.speed = LIGHTSPEED;
+    this.state = "jump";
+    this.coneFading = true;
+    this.coneFadeTimer = SD_CONE_FADE_OUT_SECS;
+  }
+
+  private goOffline(): void {
+    this.state = "offline";
+    this.speed = 0;
+    this.turnRate = 0;
+    this.bank = 0;
+    this.target = null;
+    this.current = null;
+    this.visitingFalcon = false;
+    this.driftOffset.set(0, 0, 0);
+    if (this.jumpCone) this.jumpCone.visible = false;
+    this.hooks.park?.();
+  }
+
+  // ════════════════════════════════════════════════════════════════
+  //  HELPERS
+  // ════════════════════════════════════════════════════════════════
+
+  private inUniverse(): boolean {
+    return this.mesh.position.y > IN_UNIVERSE_Y;
+  }
+
+  private falconPosition(out: THREE.Vector3): THREE.Vector3 {
+    const falcon = this.hooks.getFalcon?.();
+    return falcon ? falcon.getWorldPosition(out) : out.copy(this.mesh.position);
+  }
+
+  /** Where it's heading to hold station (follows what it visits). */
+  private holdPoint(out: THREE.Vector3): THREE.Vector3 {
+    const centre = this.visitingFalcon
+      ? this.falconPosition(out)
+      : this.target
+        ? out.copy(this.target.getWorldPosition())
+        : out.copy(this.mesh.position);
+    return centre.add(this.holdOffset);
+  }
+
+  /** What it watches while holding. */
+  private focusPoint(out: THREE.Vector3): THREE.Vector3 {
+    if (this.visitingFalcon) return this.falconPosition(out);
+    return this.target
+      ? out.copy(this.target.getWorldPosition())
+      : out.copy(this.mesh.position);
+  }
+
+  /** The heading that points the ship at a point. */
+  private headingToward(
+    point: THREE.Vector3,
+    out: THREE.Quaternion,
+  ): THREE.Quaternion {
+    this._look.lookAt(this.mesh.position, point, WORLD_UP);
+    return out.setFromRotationMatrix(this._look).multiply(this.forwardOffset);
+  }
+
+  private lookAtNow(point: THREE.Vector3): void {
+    this.headingToward(point, this.headingQuat);
+    this.turnRate = 0;
+  }
+
+  /** Turn toward a point like a very large ship: speed builds up, then winds down before it's there. */
+  private turnToward(point: THREE.Vector3, dt: number): void {
+    if (point.distanceToSquared(this.mesh.position) < 1e-4) return;
+    this.headingToward(point, this._targetQuat);
+    const angle = this.headingQuat.angleTo(this._targetQuat);
+    // The fastest it can turn and still stop on the heading.
+    const wanted = Math.min(TURN_MAX, Math.sqrt(2 * TURN_ACCEL * angle));
+    this.turnRate += THREE.MathUtils.clamp(
+      wanted - this.turnRate,
+      -TURN_ACCEL * dt,
+      TURN_ACCEL * dt,
+    );
+    if (angle > 1e-4) {
+      const step = Math.min(this.turnRate * dt, angle);
+      this.headingQuat.slerp(this._targetQuat, step / angle).normalize();
+    }
+    // Bank into the turn, by how hard it's turning and which way.
+    this.getForward(this._forward);
+    this._to.copy(point).sub(this.mesh.position).normalize();
+    this._cross.crossVectors(this._forward, this._to);
+    const side = Math.sign(this._cross.y) * this.bankSign;
+    const bankTarget = side * BANK_MAX * (this.turnRate / TURN_MAX);
+    this.bank += (bankTarget - this.bank) * (1 - Math.exp(-1.5 * dt));
+  }
+
+  private angleTo(point: THREE.Vector3): number {
+    return Math.acos(THREE.MathUtils.clamp(this.alignment(point), -1, 1));
+  }
+
+  /** 1 when pointed straight at it. */
+  private alignment(point: THREE.Vector3): number {
+    this.getForward(this._forward);
+    this._to.copy(point).sub(this.mesh.position).normalize();
+    return this._forward.dot(this._to);
+  }
+
+  private throttle(target: number, dt: number): void {
+    if (this.speed < target)
+      this.speed = Math.min(target, this.speed + SUBLIGHT_ACCEL * dt);
+    else this.speed = Math.max(target, this.speed - SUBLIGHT_BRAKE * 1.5 * dt);
   }
 
   private moveForward(dt: number): void {
-    this.getForwardDirection(this._forward);
-    this.mesh.position.addScaledVector(this._forward, this.currentSpeed * dt);
-  }
-
-  private calculateDecelDist(): number {
-    const v = this.currentSpeed;
-    return (v * v) / (2 * SD_LOCAL_DECEL) + SD_WAYPOINT_ARRIVE;
-  }
-
-  // ════════════════════════════════════════════════════════════════
-  //  BANKING
-  // ════════════════════════════════════════════════════════════════
-
-  private updateBanking(dt: number): void {
-    const target = this.waypoint ?? (this.nextDest?.getWorldPosition() ?? null);
-    if (!target) return;
-
-    this.getForwardDirection(this._forward);
-    this._toTarget.copy(target).sub(this.mesh.position).normalize();
-    this._cross.crossVectors(this._forward, this._toTarget);
-
-    const maxBank = 0.18; // ~10°
-    const targetBank = THREE.MathUtils.clamp(
-      this._bankSign * this._cross.y * 0.2,
-      -maxBank, maxBank,
+    this.mesh.position.addScaledVector(
+      this.getForward(this._forward),
+      this.speed * dt,
     );
-    this.currentBank += (targetBank - this.currentBank) * 2.0 * dt;
   }
 
-  // ════════════════════════════════════════════════════════════════
-  //  ORIENTATION
-  // ════════════════════════════════════════════════════════════════
+  private getForward(out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(this.localForward).applyQuaternion(this.headingQuat);
+  }
 
-  private composeFinalOrientation(): void {
+  private composeOrientation(): void {
     this.mesh.quaternion.copy(this.headingQuat);
-    if (Math.abs(this.currentBank) > 0.0005) {
-      this._bankQuat.setFromAxisAngle(this._localForward, this.currentBank);
+    if (Math.abs(this.bank) > 0.0005) {
+      this._bankQuat.setFromAxisAngle(this.localForward, this.bank);
       this.mesh.quaternion.multiply(this._bankQuat);
     }
   }
 
-  // ════════════════════════════════════════════════════════════════
-  //  AMBIENT EFFECTS
-  // ════════════════════════════════════════════════════════════════
-
+  /** A very slow sway while it holds station. */
   private applyAmbientDrift(): void {
     const time = performance.now() / 1000;
     this.driftOffset.set(
@@ -622,101 +702,81 @@ export class StarDestroyerCruiser {
   }
 
   private updateEngineEffect(): void {
-    const engineLight = this.mesh.userData.engineLight as THREE.PointLight | undefined;
+    const engineLight = this.mesh.userData.engineLight as
+      THREE.PointLight | undefined;
     if (!engineLight) return;
-
-    const isJumping = this.hlState === "lightspeed" || this.hlState === "decelerating_jump"
-      || this.hlState === "turning_to_jump";
-
-    if (isJumping) {
-      // Lightspeed engine effect — bright blue-white flare
-      const jumpFraction = Math.min(this.lightspeedSpeed / SD_LIGHTSPEED, 1);
-      engineLight.intensity = 1.0 + jumpFraction * 8.0;
-      engineLight.distance = SD_ENGINE_LIGHT_BASE + jumpFraction * SD_ENGINE_LIGHT_LIGHTSPEED;
-      engineLight.color.setRGB(
-        0.4 + jumpFraction * 0.5,
-        0.5 + jumpFraction * 0.4,
-        0.9 + jumpFraction * 0.1,
-      );
+    const jumping = this.state === "jump" || this.state === "leaving";
+    if (jumping) {
+      const f = Math.min(this.speed / LIGHTSPEED, 1);
+      engineLight.intensity = 1.0 + f * 8.0;
+      engineLight.distance =
+        SD_ENGINE_LIGHT_BASE + f * SD_ENGINE_LIGHT_LIGHTSPEED;
+      engineLight.color.setRGB(0.4 + f * 0.5, 0.5 + f * 0.4, 0.9 + f * 0.1);
     } else {
-      // Normal local patrol engine glow
-      const speedFraction = Math.min(this.currentSpeed / SD_LOCAL_CRUISE_SPEED, 1);
-      engineLight.intensity = 0.5 + speedFraction * 3.5;
-      engineLight.distance = SD_ENGINE_LIGHT_BASE + speedFraction * SD_ENGINE_LIGHT_RANGE;
-      engineLight.color.setRGB(
-        0.2 + speedFraction * 0.4,
-        0.35 + speedFraction * 0.45,
-        0.8 + speedFraction * 0.2,
-      );
+      const f = Math.min(this.speed / SUBLIGHT_MAX, 1);
+      engineLight.intensity = 0.5 + f * 3.5;
+      engineLight.distance = SD_ENGINE_LIGHT_BASE + f * SD_ENGINE_LIGHT_RANGE;
+      engineLight.color.setRGB(0.2 + f * 0.4, 0.35 + f * 0.45, 0.8 + f * 0.2);
     }
   }
 
-  // ── Hyperspace cone ────────────────────────────────────────────
+  /** The hyperspace cone: fades in while it aligns, peaks at the jump, fades out. */
+  /** The wake's strength (it's a shader: the uniform; else the material's opacity). */
+  private setWakeOpacity(value: number): void {
+    const material = this.jumpConeMat as THREE.ShaderMaterial | null;
+    if (!material) return;
+    if (material.uniforms?.uOpacity) material.uniforms.uOpacity.value = value;
+    else material.opacity = value;
+  }
 
   /**
-   * Update the hyperspace cone visual effect.
-   *
-   * Timeline:
-   *   turning_to_jump → cone fades in over SD_CONE_FADE_IN_SECS
-   *   lightspeed      → cone at peak, then fades out over SD_CONE_FADE_OUT_SECS
-   *   all other states → cone hidden
+   * The light-speed wake ahead of the ship: gathers while it aligns, peaks at
+   * the jump, fades out. Its streaks flow toward the destination, faster as
+   * the jump comes.
    */
   private updateJumpCone(dt: number): void {
     if (!this.jumpCone || !this.jumpConeMat) return;
-
-    const isTurning = this.hlState === "turning_to_jump";
-    const isJumping = this.hlState === "lightspeed" || this.hlState === "decelerating_jump";
-
-    if (isTurning) {
-      // Fade in during turn alignment
-      const fadeProgress = Math.min(this.coneTimer / SD_CONE_FADE_IN_SECS, 1);
-      this.jumpConeMat.opacity = fadeProgress * SD_CONE_MAX_OPACITY;
+    const aligning =
+      this.state === "align" ||
+      (this.state === "leaving" && this.leaveTimer < 1.2);
+    const jumping = this.state === "jump" || this.state === "leaving";
+    if (aligning) {
+      this.setWakeOpacity(
+        Math.min(this.coneTimer / SD_CONE_FADE_IN_SECS, 1) *
+          SD_CONE_MAX_OPACITY,
+      );
       this.jumpCone.visible = true;
-    } else if (isJumping && !this.coneFading) {
-      // Full brightness briefly before fade starts
-      this.jumpConeMat.opacity = SD_CONE_MAX_OPACITY;
+    } else if (jumping && !this.coneFading) {
+      this.setWakeOpacity(SD_CONE_MAX_OPACITY);
       this.jumpCone.visible = true;
     } else if (this.coneFading) {
-      // Fade out after entering hyperspace
       this.coneFadeTimer += dt;
-      const fadeProgress = 1 - Math.min(this.coneFadeTimer / SD_CONE_FADE_OUT_SECS, 1);
-      this.jumpConeMat.opacity = fadeProgress * SD_CONE_MAX_OPACITY;
-      this.jumpCone.visible = fadeProgress > 0.01;
-      if (fadeProgress <= 0.01) {
-        this.coneFading = false;
-        this.jumpCone.visible = false;
-      }
+      const left = 1 - Math.min(this.coneFadeTimer / SD_CONE_FADE_OUT_SECS, 1);
+      this.setWakeOpacity(left * SD_CONE_MAX_OPACITY);
+      this.jumpCone.visible = left > 0.01;
+      if (left <= 0.01) this.coneFading = false;
     } else {
-      // Local patrol or decelerating into system — no cone
       this.jumpCone.visible = false;
-      this.jumpConeMat.opacity = 0;
+      this.setWakeOpacity(0);
       return;
     }
-
-    // Position & orient cone: base at ship, extending toward destination
+    // The flow: slow while it gathers, rushing once it jumps.
+    const rush =
+      jumping && this.state !== "align"
+        ? 1 + 3 * Math.min(this.speed / LIGHTSPEED, 1)
+        : 1;
+    this.wakeTime += dt * rush;
+    const material = this.jumpConeMat as THREE.ShaderMaterial;
+    if (material.uniforms?.uTime) material.uniforms.uTime.value = this.wakeTime;
     if (this.jumpCone.visible) {
-      const dest = this.nextDest ?? this.currentDest;
-      if (dest) {
-        // Position at ship's world position
-        this.jumpCone.position.copy(this.mesh.position);
-
-        // Look toward the destination — the cone geometry is set up
-        // so that +Z is the cone's extension direction (apex → base tip)
-        const targetPos = dest.getWorldPosition();
-        this.jumpCone.lookAt(targetPos);
-      }
+      this.jumpCone.position.copy(this.mesh.position);
+      const ahead =
+        this.state === "leaving"
+          ? this._point
+              .copy(this.mesh.position)
+              .addScaledVector(this.leaveDirection, 1000)
+          : this.holdPoint(this._point);
+      this.jumpCone.lookAt(ahead);
     }
-  }
-
-  // ── Utilities ──────────────────────────────────────────────────
-
-  private randomIdleDuration(): number {
-    return SD_LOCAL_IDLE_MIN + Math.random() * (SD_LOCAL_IDLE_MAX - SD_LOCAL_IDLE_MIN);
-  }
-
-  private randomPatrolCount(): number {
-    return SD_LOCAL_PATROLS_MIN + Math.floor(
-      Math.random() * (SD_LOCAL_PATROLS_MAX - SD_LOCAL_PATROLS_MIN + 1),
-    );
   }
 }

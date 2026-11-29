@@ -1,0 +1,1579 @@
+// HD-16: the cockpit view of a job's details. See CockpitView.tsx.
+
+$ease: cubic-bezier(0.6, 0.02, 0.2, 1);
+$hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
+
+.cockpit {
+  position: fixed;
+  inset: 0;
+  // Above the universe's own controls (memories bar, console button), which
+  // would otherwise float over the cockpit.
+  z-index: 100000;
+  // Clip, not hidden: the panorama is far wider than the window, and with
+  // overflow hidden the browser still scrolled the cockpit sideways to bring
+  // a focused control into view (the gallery's maximize button did).
+  overflow: clip;
+  color: #d8f4ff;
+  font-family: $hud;
+}
+
+// While the cockpit is open, the universe's own controls hide (they would
+// show through the glass); only its 3D view stays.
+.cosmos-ui--cockpit > :not(.cosmos-mount) {
+  visibility: hidden !important;
+}
+
+// The painting drifts a little against the mouse, like the morning room.
+// The space outside the glass stays put, which gives the cockpit depth.
+.cockpit-drift {
+  position: absolute;
+  inset: 0;
+  transform: translate(calc(var(--mx, 0) * -18px), calc(var(--my, 0) * -10px));
+  transition: transform 1s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+// The panorama, at its own pixel size; the camera is its transform.
+.cockpit-pano {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  transition-property: transform;
+  transition-timing-function: $ease;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+    filter: brightness(0.92) contrast(1.04);
+  }
+}
+
+// ---- hotspots: invisible areas that glow and name themselves on hover ----
+.cockpit-spot {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  cursor: pointer;
+  animation: cockpit-fade-in 0.4s ease both;
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: -6%;
+    border-radius: 30%;
+    background: radial-gradient(closest-side, rgba(140, 220, 255, 0.35), rgba(140, 220, 255, 0));
+    mix-blend-mode: screen;
+    opacity: 0;
+    transition: opacity 0.45s;
+  }
+  &:hover::before,
+  &:focus-visible::before {
+    opacity: 1;
+  }
+  &:focus-visible {
+    outline: none;
+  }
+}
+
+.cockpit-spot__label {
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, 4px);
+  display: grid;
+  gap: 2px;
+  padding: 8px 20px;
+  white-space: nowrap;
+  text-align: center;
+  pointer-events: none;
+  border-radius: 40%;
+  background: radial-gradient(closest-side, rgba(3, 14, 24, 0.85), rgba(3, 14, 24, 0));
+  text-shadow:
+    0 0 6px rgba(120, 220, 255, 0.9),
+    0 0 18px rgba(80, 180, 255, 0.6);
+  opacity: 0;
+  transition:
+    opacity 0.45s,
+    transform 0.45s;
+
+  b {
+    font-size: clamp(14px, 1.3vw, 22px);
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  i {
+    font-size: clamp(11px, 0.9vw, 15px);
+    font-style: normal;
+    letter-spacing: 0.06em;
+    opacity: 0.8;
+  }
+}
+
+.cockpit-spot:hover .cockpit-spot__label,
+.cockpit-spot:focus-visible .cockpit-spot__label {
+  opacity: 1;
+  transform: translate(-50%, 10px);
+}
+
+// Shown once when a view settles, so the visitor knows what can be clicked.
+.cockpit--inside .cockpit-spot__label {
+  animation: cockpit-teach 3s ease 0.6s backwards;
+}
+
+@keyframes cockpit-teach {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cockpit-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+// ---- living touches on the panorama ----
+.cockpit-light {
+  position: absolute;
+  width: 0.45%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  box-shadow: 0 0 8px 2px currentColor;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: cockpit-blink 2.8s ease-in-out infinite;
+}
+
+@keyframes cockpit-blink {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+// A sweep turning on the radar screen beside the Falcon monitor.
+.cockpit-radar {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  background: conic-gradient(from 0deg, rgba(80, 255, 140, 0.55), rgba(80, 255, 140, 0) 70deg, rgba(80, 255, 140, 0) 360deg);
+  animation: cockpit-sweep 3.6s linear infinite;
+}
+
+@keyframes cockpit-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+// ---- the monitor's screen ----
+.cockpit-screen {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 1.2% / 1.8%;
+  background: rgba(3, 12, 20, 0.6);
+  box-shadow: inset 0 0 50px rgba(60, 200, 255, 0.22);
+  animation: cockpit-power-on 0.45s ease-out both;
+
+  &--running {
+    // Solid enough that the painted schematic doesn't show through.
+    background: rgba(3, 12, 20, 0.97);
+  }
+}
+
+// The monitors are already on when you arrive (their wall screens run live),
+// so neither the wall screens nor the zoomed-in ones power on: an opening
+// animation there let the painting show through at the hand-over.
+.cockpit-surface .cockpit-screen,
+.cockpit--at-monitor .cockpit-screen,
+.cockpit--at-navmonitor .cockpit-screen {
+  animation: none;
+}
+
+// A CRT switching on: a bright line opening to the full screen.
+@keyframes cockpit-power-on {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.02);
+    filter: brightness(3);
+  }
+  60% {
+    opacity: 1;
+    transform: scaleY(1);
+    filter: brightness(1.6);
+  }
+  100% {
+    filter: brightness(1);
+  }
+}
+
+.cockpit-screen__tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: rgba(3, 12, 20, 0.92);
+  border-bottom: 1px solid rgba(90, 210, 255, 0.35);
+
+  button {
+    padding: 5px 12px;
+    border: 1px solid rgba(90, 210, 255, 0.45);
+    border-radius: 3px;
+    background: transparent;
+    color: #9fe3ff;
+    font: 700 clamp(11px, 0.85vw, 15px) $hud;
+    letter-spacing: 0.14em;
+    cursor: pointer;
+    transition:
+      background 0.25s,
+      color 0.25s;
+
+    &:hover {
+      background: rgba(90, 210, 255, 0.14);
+    }
+    &.is-active {
+      background: rgba(90, 210, 255, 0.85);
+      color: #021018;
+    }
+  }
+}
+
+.cockpit-screen__company {
+  margin-left: auto;
+  font-size: clamp(11px, 0.85vw, 15px);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(159, 227, 255, 0.75);
+}
+
+.cockpit-screen__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+// The tech registry on the big screen: a grid of chips, rather than the
+// narrow column the three-panel details view uses (which stays as it was).
+.cockpit-screen .moon-tech {
+  gap: 12px;
+
+  .moon-tech__label {
+    font-size: 13px;
+  }
+
+  .moon-tech__list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 10px;
+    padding-left: 0;
+
+    &::before {
+      display: none;
+    }
+  }
+
+  .moon-tech__chip {
+    justify-content: center;
+    min-height: 46px;
+    padding: 10px 14px;
+    border: 1px solid rgba(90, 210, 255, 0.3);
+    border-radius: 3px;
+    background: rgba(20, 60, 100, 0.75);
+    font-size: 14px;
+    letter-spacing: 0.05em;
+    text-align: center;
+
+    &::before {
+      display: none;
+    }
+
+    &:hover,
+    &.moon-tech__chip--active {
+      border-color: rgba(36, 161, 111, 0.9);
+      background: rgba(36, 161, 111, 0.88);
+      color: #f2fffb;
+      box-shadow: 0 0 12px rgba(36, 161, 111, 0.35);
+    }
+
+    &.moon-tech__chip--locked {
+      border-color: rgba(255, 170, 32, 0.7);
+      background: rgba(255, 170, 32, 0.15);
+      color: #ffcc66;
+    }
+  }
+
+  .moon-tech__chip-text {
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+// The Matrix rain between programs: quick to show and quick to go, so a
+// short burst reads as a flicker.
+.cockpit-screen__matrix {
+  z-index: 5;
+  transition-duration: 0.12s;
+}
+
+// The RGB split: the screen's colors tear apart and jitter sideways.
+.cockpit-screen__body--rgb {
+  filter: drop-shadow(3px 0 rgba(255, 30, 80, 0.75)) drop-shadow(-3px 0 rgba(30, 200, 255, 0.75));
+  animation: cockpit-rgb-jitter 0.09s steps(2) infinite;
+}
+
+@keyframes cockpit-rgb-jitter {
+  0% {
+    transform: translate(-2px, 1px) skewX(-1deg);
+  }
+  50% {
+    transform: translate(3px, -1px) skewX(1.5deg);
+  }
+  100% {
+    transform: translate(-1px, 0);
+  }
+}
+
+// The overlay is a canvas, which doesn't stretch to its insets on its own.
+.cockpit-screen__static {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+  pointer-events: none;
+}
+
+// ---- turning: each side of the window is a clickable strip ----
+// The strip is the whole zone; the sign in its middle names where it goes.
+// Dim until the mouse nears it, then the zone washes with light, the sign
+// brightens and its arrow nudges the way it goes.
+.cockpit-turn {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 14vw;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #bfefff;
+  font: 700 13px $hud;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 0.45s;
+
+  &--left {
+    left: 0;
+  }
+  &--right {
+    right: 0;
+  }
+
+  &.is-near,
+  &:hover,
+  &:focus-visible {
+    outline: none;
+  }
+  &--left.is-near,
+  &--left:hover,
+  &--left:focus-visible {
+    background: linear-gradient(90deg, rgba(90, 210, 255, 0.24), rgba(90, 210, 255, 0));
+  }
+  &--right.is-near,
+  &--right:hover,
+  &--right:focus-visible {
+    background: linear-gradient(270deg, rgba(90, 210, 255, 0.24), rgba(90, 210, 255, 0));
+  }
+}
+
+.cockpit-turn__sign {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 14px;
+  background: rgba(3, 12, 20, 0.5);
+  opacity: 0.35;
+  backdrop-filter: blur(4px);
+  transition:
+    opacity 0.35s,
+    transform 0.35s,
+    background 0.35s,
+    box-shadow 0.35s;
+
+  svg {
+    width: 30px;
+    height: 30px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+  > span {
+    max-width: 7.5em;
+    line-height: 1.2;
+    text-align: center;
+  }
+
+  .cockpit-turn.is-near &,
+  .cockpit-turn:hover &,
+  .cockpit-turn:focus-visible & {
+    opacity: 1;
+    background: rgba(3, 12, 20, 0.82);
+    box-shadow: 0 0 26px rgba(90, 210, 255, 0.45);
+  }
+  .cockpit-turn--left.is-near & {
+    transform: translateX(-4px);
+  }
+  .cockpit-turn--right.is-near & {
+    transform: translateX(4px);
+  }
+  .cockpit-turn--left.is-near & svg {
+    animation: cockpit-nudge-left 1.2s ease-in-out infinite;
+  }
+  .cockpit-turn--right.is-near & svg {
+    animation: cockpit-nudge-right 1.2s ease-in-out infinite;
+  }
+}
+
+.cockpit--moving .cockpit-turn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@keyframes cockpit-nudge-left {
+  50% {
+    transform: translateX(-5px);
+  }
+}
+@keyframes cockpit-nudge-right {
+  50% {
+    transform: translateX(5px);
+  }
+}
+
+// ---- framing and controls ----
+.cockpit-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+.cockpit-bar {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.cockpit-button {
+  padding: 8px 16px;
+  border: 1px solid rgba(90, 210, 255, 0.55);
+  border-radius: 3px;
+  background: rgba(3, 12, 20, 0.78);
+  color: #bfefff;
+  font: 700 14px $hud;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+
+  &:hover {
+    background: rgba(90, 210, 255, 0.2);
+  }
+}
+
+.cockpit-bar__company {
+  margin-left: auto;
+  padding: 6px 12px;
+  background: rgba(3, 12, 20, 0.6);
+  font-size: 14px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+// ---- the movie-style cuts in and out ----
+.cockpit-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #000;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+
+.cockpit--approach,
+.cockpit--leaving {
+  pointer-events: none;
+}
+
+.cockpit--approach {
+  .cockpit-drift,
+  .cockpit-vignette,
+  .cockpit-turn,
+  .cockpit-bar {
+    opacity: 0;
+  }
+  // Mounted black would hide the push toward the ship: fade in from clear.
+  .cockpit-curtain {
+    opacity: 1;
+    animation: cockpit-curtain-in 0.9s ease 0.55s backwards;
+  }
+}
+
+@keyframes cockpit-curtain-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.cockpit--leaving .cockpit-curtain {
+  opacity: 1;
+  transition-duration: 0.6s;
+}
+
+// Back in orbit: the painting is already gone; the curtain lifts.
+.cockpit--leaving.cockpit--gone {
+  .cockpit-drift,
+  .cockpit-vignette,
+  .cockpit-turn,
+  .cockpit-bar {
+    opacity: 0;
+  }
+  .cockpit-curtain {
+    opacity: 0;
+    transition-duration: 0.8s;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-pano,
+  .cockpit-curtain {
+    transition-duration: 0.01s !important;
+  }
+  .cockpit-drift {
+    transform: none;
+  }
+  .cockpit-light,
+  .cockpit-radar,
+  .cockpit-screen,
+  .cockpit-turn svg,
+  .cockpit-screen__body--rgb,
+  .cockpit--inside .cockpit-spot__label {
+    animation: none !important;
+  }
+}
+
+// A moon's details waiting on the ship's computer: its sign pulses and shows
+// even when the mouse is elsewhere, until the screen has been opened.
+.cockpit-turn.is-alert .cockpit-turn__sign {
+  opacity: 1;
+  border-color: rgba(255, 196, 90, 0.75);
+  color: #ffd98a;
+  animation: cockpit-incoming 1.6s ease-in-out infinite;
+}
+
+@keyframes cockpit-incoming {
+  0%,
+  100% {
+    box-shadow: 0 0 0 rgba(255, 196, 90, 0);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(255, 196, 90, 0.6);
+  }
+}
+
+// The ship's computer away from a moon.
+.cockpit-screen__empty {
+  margin: 18% auto 0;
+  max-width: 28em;
+  text-align: center;
+  color: #9fe3ff;
+  font-size: clamp(13px, 1.1vw, 18px);
+  letter-spacing: 0.08em;
+}
+
+// With the universe's navigation down the left edge, the left side's sign
+// moves to the strip's inner edge, clear of it.
+.cockpit--with-nav .cockpit-turn--left {
+  width: max(14vw, 270px);
+  place-items: center end;
+  padding-right: 10px;
+}
+
+// The gallery maximized: the screen grows from the monitor to fill the
+// window; the side arrows and the top bar step aside until it shrinks back.
+.cockpit-screen {
+  transition:
+    left 0.35s ease,
+    top 0.35s ease,
+    width 0.35s ease,
+    height 0.35s ease,
+    background 0.4s,
+    box-shadow 0.4s;
+}
+
+.cockpit--maximized {
+  .cockpit-turn,
+  .cockpit-vignette,
+  .cockpit-bar {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .cockpit-screen {
+    z-index: 3;
+    border-radius: 8px;
+  }
+}
+
+// ---- the travel display on the windshield ----
+// Light on glass: cyan, glowing, blended so space shows through, with faint
+// scan lines; invisible when idle.
+.cockpit-hud {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35vw;
+  pointer-events: none;
+  color: #8ff3ff;
+  text-align: center;
+  text-transform: uppercase;
+  mix-blend-mode: screen;
+  text-shadow:
+    0 0 6px rgba(120, 240, 255, 0.85),
+    0 0 18px rgba(60, 200, 255, 0.45);
+  opacity: 0;
+  transition: opacity 0.6s ease;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -6%;
+    background: repeating-linear-gradient(0deg, rgba(140, 240, 255, 0.05) 0 1px, transparent 1px 3px);
+    pointer-events: none;
+  }
+
+  &.is-active {
+    opacity: 0.9;
+  }
+}
+
+.cockpit-hud__destination {
+  font-size: clamp(10px, 0.8vw, 14px);
+  letter-spacing: 0.32em;
+  opacity: 0.75;
+}
+
+.cockpit-hud__message {
+  font-size: clamp(14px, 1.35vw, 24px);
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+
+  &.is-shown {
+    opacity: 1;
+    animation: cockpit-hud-flicker 0.45s steps(1) both;
+  }
+}
+
+// A new message flickers on, like light finding the glass.
+@keyframes cockpit-hud-flicker {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  35% {
+    opacity: 0.2;
+  }
+  55% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.cockpit-hud__readouts {
+  display: flex;
+  gap: 1.6vw;
+  font: 600 clamp(12px, 1.05vw, 19px) "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: 0.08em;
+
+  i {
+    margin-right: 0.45em;
+    font-style: normal;
+    font-size: 0.7em;
+    letter-spacing: 0.2em;
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-hud__message.is-shown {
+    animation: none;
+  }
+}
+
+// ---- the navicomputer on the right wall ----
+.cockpit-nav {
+  display: flex;
+  flex-direction: column;
+  color: #bfefff;
+}
+
+.cockpit-nav__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: rgba(3, 12, 20, 0.92);
+  border-bottom: 1px solid rgba(90, 210, 255, 0.35);
+  font-size: clamp(11px, 0.9vw, 15px);
+  font-weight: 700;
+  letter-spacing: 0.24em;
+}
+
+.cockpit-nav__state {
+  color: rgba(159, 227, 255, 0.6);
+  font-size: 0.85em;
+
+  &.is-active {
+    color: #78ffbe;
+    animation: cockpit-blink 1.6s ease-in-out infinite;
+  }
+}
+
+.cockpit-nav__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.cockpit-nav__map {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 60%, rgba(60, 190, 255, 0.12), transparent 70%),
+    rgba(3, 12, 20, 0.96);
+}
+
+.cockpit-holomap-wrap {
+  position: absolute;
+  inset: 0;
+}
+
+.cockpit-holomap__zoom {
+  position: absolute;
+  left: 24px;
+  top: 82px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid rgba(90, 210, 255, 0.45);
+    border-radius: 3px;
+    background: rgba(3, 12, 20, 0.85);
+    color: #9fe3ff;
+    font: 700 16px/1 var(--font-hud, "Rajdhani", sans-serif);
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      outline: none;
+      background: rgba(90, 210, 255, 0.2);
+      color: #e6f9ff;
+    }
+  }
+}
+
+// The chart's navigation panel, bottom right: jog bars, turn pad, named views.
+.cockpit-chartnav {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 236px;
+  padding: 6px 8px 8px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.82);
+  color: #9fe3ff;
+  font: 700 10px var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.14em;
+  user-select: none;
+}
+
+.cockpit-chartnav__head {
+  display: grid;
+  grid-template-columns: 1fr 74px 18px;
+  align-items: center;
+  margin-bottom: 4px;
+  color: rgba(159, 227, 255, 0.6);
+
+  span:nth-child(2) {
+    text-align: center;
+  }
+}
+
+.cockpit-chartnav__help-toggle {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  border-radius: 50%;
+  background: none;
+  color: #9fe3ff;
+  font: 700 11px/1 var(--font-hud, "Rajdhani", sans-serif);
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible,
+  &.is-open {
+    outline: none;
+    background: rgba(90, 210, 255, 0.2);
+    color: #e6f9ff;
+  }
+}
+
+.cockpit-chartnav__body {
+  display: grid;
+  grid-template-columns: 1fr 74px;
+  gap: 8px;
+  align-items: center;
+}
+
+.cockpit-chartnav__jogs {
+  display: grid;
+  gap: 6px;
+}
+
+.cockpit-chartnav__jog {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  --axis: #ff5a5a;
+  &.is-y {
+    --axis: #5aff8a;
+  }
+  &.is-z {
+    --axis: #5aa8ff;
+  }
+}
+
+.cockpit-chartnav__axis {
+  width: 10px;
+  color: var(--axis);
+}
+
+.cockpit-chartnav__track {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--axis) 22%, transparent), transparent),
+    rgba(255, 255, 255, 0.05);
+  cursor: ew-resize;
+  touch-action: none;
+
+  &:focus-visible {
+    outline: 1px solid var(--axis);
+  }
+}
+
+.cockpit-chartnav__center {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.cockpit-chartnav__handle {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--axis);
+  box-shadow: 0 0 6px var(--axis);
+  opacity: 0.75;
+  transition: left 0.18s ease-out;
+
+  &.is-active {
+    opacity: 1;
+    transition: none;
+  }
+}
+
+.cockpit-chartnav__pad {
+  display: grid;
+  grid-template-columns: repeat(3, 22px);
+  grid-template-rows: repeat(3, 22px);
+  gap: 2px;
+  justify-content: center;
+
+  .is-up {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .is-left {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .is-north {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .is-right {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .is-down {
+    grid-column: 2;
+    grid-row: 3;
+  }
+}
+
+.cockpit-chartnav__turn,
+.cockpit-chartnav__views button {
+  padding: 0;
+  border: 1px solid rgba(90, 210, 255, 0.4);
+  border-radius: 3px;
+  background: rgba(3, 12, 20, 0.85);
+  color: #9fe3ff;
+  font: 700 11px/1 var(--font-hud, "Rajdhani", sans-serif);
+  cursor: pointer;
+  touch-action: none;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: rgba(90, 210, 255, 0.2);
+    color: #e6f9ff;
+  }
+  &:active {
+    background: rgba(90, 210, 255, 0.35);
+  }
+}
+
+.cockpit-chartnav__views {
+  display: flex;
+  gap: 3px;
+  margin-top: 7px;
+
+  button {
+    flex: 1;
+    height: 20px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  button.is-reset {
+    flex: 0 0 auto;
+    padding: 0 7px;
+  }
+}
+
+// How the chart is moved around: a floating panel above the navigation panel, closed by default.
+.cockpit-chartnav__help {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: 300px;
+  padding: 10px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.4);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.96);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  color: #cfefff;
+  font: 500 12px/1.45 var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  z-index: 2;
+
+  p {
+    margin: 0 0 3px;
+    color: #9fe3ff;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-size: 10px;
+  }
+  ul {
+    margin: 0 0 8px;
+    padding-left: 16px;
+  }
+  ul:last-child {
+    margin-bottom: 0;
+  }
+  b {
+    color: #e6f9ff;
+  }
+}
+
+// The Destroyer's patrol switch on the chart, beside Locate Destroyer.
+.cockpit-holomap__patrol {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  &.is-on button {
+    border-color: rgba(255, 110, 90, 0.7);
+    color: #ffd2c8;
+  }
+}
+
+.cockpit-holomap__patrol-lamp {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(160, 180, 200, 0.45);
+
+  .cockpit-holomap__patrol.is-on & {
+    background: #ff5a44;
+    box-shadow: 0 0 6px #ff5a44;
+  }
+}
+
+.cockpit-holomap__patrol-status {
+  color: rgba(255, 190, 175, 0.85);
+  font: 600 11px var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+// Locate the Falcon / the Star Destroyer, bottom left of the chart.
+.cockpit-holomap__locate {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 6px;
+
+  button {
+    padding: 3px 8px;
+    border: 1px solid rgba(90, 210, 255, 0.4);
+    border-radius: 3px;
+    background: rgba(3, 12, 20, 0.85);
+    color: #9fe3ff;
+    font: 700 11px var(--font-hud, "Rajdhani", sans-serif);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+
+    &.is-falcon:hover,
+    &.is-falcon:focus-visible {
+      outline: none;
+      border-color: #4499ff;
+      color: #cfe2ff;
+      box-shadow: 0 0 10px rgba(68, 153, 255, 0.5);
+    }
+    &.is-destroyer:hover,
+    &.is-destroyer:focus-visible {
+      outline: none;
+      border-color: #ff4422;
+      color: #ffd2c8;
+      box-shadow: 0 0 10px rgba(255, 68, 34, 0.45);
+    }
+  }
+}
+
+.cockpit-holomap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+// Cards floating over the chart (the chart spans the whole screen).
+.cockpit-nav__float {
+  position: absolute;
+  z-index: 1;
+  padding: 7px 8px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.86);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+// The targeting feed, top right; just its label while idle.
+.cockpit-nav__targeting.cockpit-nav__float {
+  right: 10px;
+  top: 10px;
+  width: 220px;
+  transition: width 0.35s ease;
+
+  // While a feed is live (targeting or the flight cam), 2.5 times the size.
+  &:has(.cockpit-targeting.is-live) {
+    width: 550px;
+  }
+
+  .cockpit-targeting__idle {
+    display: none;
+  }
+  .cockpit-targeting__feed {
+    height: auto;
+    aspect-ratio: 4 / 3;
+    flex: none;
+  }
+}
+
+// The picked destination, centred on the chart so Engage can't be missed.
+.cockpit-nav__dest.cockpit-nav__float {
+  left: 50%;
+  top: 50%;
+  width: 260px;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 6px 28px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 200, 90, 0.25);
+}
+
+.cockpit-nav__targeting {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+// The destination picked on the chart, waiting for Engage.
+.cockpit-nav__dest {
+  padding: 10px;
+  border: 1px solid rgba(90, 210, 255, 0.25);
+  border-radius: 3px;
+
+  &.is-set {
+    border-color: rgba(255, 200, 90, 0.7);
+    box-shadow: inset 0 0 18px rgba(255, 200, 90, 0.08);
+  }
+}
+
+.cockpit-nav__dest-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(159, 227, 255, 0.7);
+
+  .cockpit-nav__dest.is-set & {
+    color: #ffc85a;
+  }
+}
+
+.cockpit-nav__dest-name {
+  margin-top: 4px;
+  color: #fff1d0;
+  font-size: clamp(15px, 1.3vw, 22px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.cockpit-nav__dest-distance {
+  margin-top: 4px;
+  color: #ffd27a;
+  font: 600 clamp(12px, 1vw, 16px) "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: 0.06em;
+
+  i {
+    margin-right: 0.5em;
+    font-style: normal;
+    font-size: 0.7em;
+    letter-spacing: 0.2em;
+    opacity: 0.7;
+  }
+}
+
+.cockpit-nav__dest-sub {
+  margin-top: 2px;
+  color: rgba(191, 239, 255, 0.65);
+  font-size: clamp(11px, 0.8vw, 13px);
+  letter-spacing: 0.06em;
+}
+
+.cockpit-nav__dest-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cockpit-nav__engage,
+.cockpit-nav__clear {
+  padding: 6px 14px;
+  border-radius: 3px;
+  font: 700 clamp(11px, 0.85vw, 14px) var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cockpit-nav__engage {
+  position: relative;
+  flex: 1;
+  border: 1px solid #ffc85a;
+  background: rgba(255, 200, 90, 0.85);
+  color: #1a1000;
+
+  // Its own ping while it's ready: an amber ring spreading out and fading.
+  &:not(:disabled)::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border: 2px solid #ffd27a;
+    border-radius: inherit;
+    pointer-events: none;
+    animation: cockpit-engage-ping 2.4s ease-out infinite;
+  }
+
+  &:hover:not(:disabled),
+  &:focus-visible {
+    outline: none;
+    background: #ffd884;
+    box-shadow: 0 0 14px rgba(255, 200, 90, 0.6);
+  }
+  &:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
+
+.cockpit-nav__clear {
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  background: none;
+  color: #9fe3ff;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: rgba(90, 210, 255, 0.15);
+  }
+}
+
+// The travel readout along the bottom.
+.cockpit-nav__footer {
+  background: rgba(3, 12, 20, 0.96);
+  border-top: 1px solid rgba(90, 210, 255, 0.3);
+}
+
+.cockpit-nav__placeholder {
+  margin: auto;
+  color: rgba(159, 227, 255, 0.45);
+  font-size: 12px;
+  letter-spacing: 0.2em;
+  text-align: center;
+}
+
+// The travel readout, laid out inside the navicomputer rather than on glass.
+.cockpit-hud--console {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  height: 40px;
+  gap: 18px;
+  min-height: 40px;
+  padding: 6px 14px;
+  text-align: left;
+  mix-blend-mode: normal;
+  opacity: 0.5;
+
+  &.is-active {
+    opacity: 1;
+  }
+  &::after {
+    display: none;
+  }
+  .cockpit-hud__destination,
+  .cockpit-hud__message,
+  .cockpit-hud__readouts {
+    margin: 0;
+  }
+  .cockpit-hud__destination {
+    flex: none;
+  }
+  .cockpit-hud__message {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: center;
+    font-size: clamp(11px, 0.85vw, 15px);
+  }
+  .cockpit-hud__readouts {
+    margin-left: auto;
+    font-size: clamp(11px, 0.8vw, 14px);
+  }
+}
+
+.cockpit-targeting {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cockpit-targeting__label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: rgba(159, 227, 255, 0.7);
+
+  .cockpit-targeting.is-live & {
+    color: #78ffbe;
+  }
+}
+
+.cockpit-targeting__feed,
+.cockpit-targeting__idle {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 3px;
+  background:
+    repeating-linear-gradient(0deg, rgba(90, 210, 255, 0.04) 0 1px, transparent 1px 3px),
+    rgba(0, 6, 12, 0.9);
+}
+
+// ---- live screens on the painted monitors ----
+// Laid out at full size, mapped onto the glass by its corners
+// (MonitorSurface). Glare and a soft edge falloff make the content read as
+// light behind glass rather than a sticker on the painting.
+.cockpit-surface {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  overflow: hidden;
+  border-radius: 18px;
+  pointer-events: none;
+  background: #02080e;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 10;
+    pointer-events: none;
+    background:
+      linear-gradient(125deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 38%),
+      radial-gradient(ellipse at 50% 50%, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+  }
+}
+
+.cockpit-surface__screen {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.cockpit-surface__tab {
+  padding: 5px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  border-radius: 3px;
+  color: #9fe3ff;
+  font: 700 15px $hud;
+  letter-spacing: 0.14em;
+
+  &.is-active {
+    background: rgba(90, 210, 255, 0.85);
+    color: #021018;
+  }
+}
+
+.cockpit-scanner {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+// Engage's ping: a ring that leaves the button, spreads and fades, then rests.
+@keyframes cockpit-engage-ping {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 8px 2px rgba(255, 200, 90, 0.8);
+  }
+  60% {
+    opacity: 0;
+    transform: scale(1.18, 1.9);
+    box-shadow: 0 0 18px 4px rgba(255, 200, 90, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.18, 1.9);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  // No moving ring; a steady glow says the same.
+  .cockpit-nav__engage:not(:disabled) {
+    box-shadow: 0 0 10px rgba(255, 200, 90, 0.45);
+
+    &::after {
+      animation: none;
+      opacity: 0;
+    }
+  }
+}
+
+// The targeting card's screen: the feed, and the arrival over it.
+.cockpit-targeting__screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+// Arrival: the flight cam's last frame holds, the message comes up, then a
+// slow fade to black (the card then goes back to its idle label).
+.cockpit-targeting__arrival {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  pointer-events: none;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: #000;
+    opacity: 0;
+    animation: cockpit-arrival-black 2.2s ease-in 1.1s forwards;
+  }
+}
+
+.cockpit-targeting__arrival-text {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 18px;
+  border-top: 1px solid rgba(120, 255, 190, 0.6);
+  border-bottom: 1px solid rgba(120, 255, 190, 0.6);
+  background: rgba(2, 10, 8, 0.55);
+  color: #78ffbe;
+  text-shadow: 0 0 10px rgba(120, 255, 190, 0.6);
+  opacity: 0;
+  animation: cockpit-arrival-text 3.3s ease forwards;
+
+  span {
+    font: 700 13px var(--font-hud, "Rajdhani", sans-serif);
+    letter-spacing: 0.4em;
+  }
+  b {
+    color: #e6fff3;
+    font: 700 20px var(--font-hud, "Rajdhani", sans-serif);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+}
+
+@keyframes cockpit-arrival-black {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cockpit-arrival-text {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-targeting__arrival-text {
+    animation-name: cockpit-arrival-text-still;
+  }
+}
+
+@keyframes cockpit-arrival-text-still {
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}

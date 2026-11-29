@@ -1,0 +1,667 @@
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { OverlayContent, JobTechEntry } from "../../CosmicContentOverlay";
+import MoonOrbitHtmlNarrative from "../MoonOrbitHtmlNarrative";
+import MoonOrbitHtmlTechChips from "../MoonOrbitHtmlTechChips";
+import MoonOrbitHtmlPortfolio from "../MoonOrbitHtmlPortfolio";
+import TVStaticOverlay from "../TVStaticOverlay";
+import MatrixEffect from "../MatrixEffect";
+import CockpitHud from "./CockpitHud";
+import CockpitNavConsole, { type NavConsoleProps, type NavPick } from "./CockpitNavConsole";
+import MonitorSurface, { type Point } from "./MonitorSurface";
+import CockpitScanner from "./CockpitScanner";
+import type { HoloBody } from "./CockpitHoloMap";
+import "../MoonOrbitHtmlLayout.scss";
+import "./CockpitView.scss";
+
+/**
+ * HD-16: a job's details, seen from inside the Falcon. One panorama of the
+ * cockpit (windshield in the middle, its glass see-through so the moon in
+ * orbit shows behind it, instrument walls either side) sits over the live
+ * scene, and a "camera" moves over it: zoomed in on the windshield to begin
+ * with, panning out a little to either wall, and zooming into the left
+ * wall's monitor, where the details panels run as programs. Hotspots light
+ * and name themselves; the painting drifts against the mouse, and a side you
+ * can turn toward lights up as the mouse nears it, like the poetry site's
+ * morning room.
+ */
+
+export type CockpitStage = "approach" | "inside" | "leaving";
+// The two monitors: the Falcon schematic on the left wall (the ship's
+// computer) and the big one on the right wall (the navicomputer).
+type View = "front" | "left" | "right" | "monitor" | "navmonitor";
+type Program = "portfolio" | "narrative" | "tech";
+// The screen's glitches between programs: the details view's own effects.
+type Glitch = "static" | "bars" | "rgb" | "matrix";
+
+const PANORAMA = "/textures/cockpit/falcon-panorama.webp";
+// The panorama's own size; everything on it is placed in these pixels.
+const PANO_W = 2172;
+const PANO_H = 724;
+
+/** A rectangle on the panorama, in its pixels. */
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// The monitor on the left wall with the Falcon schematic: the programs run
+// on its screen.
+const MONITOR: Rect = { x: 228, y: 266, w: 201, h: 141 };
+// The glass, as measured corner by corner below (its bounding box).
+const MONITOR_SCREEN: Rect = { x: 238, y: 275, w: 189, h: 131 };
+// The big monitor on the right wall: the navicomputer runs on its screen.
+const NAV_MONITOR: Rect = { x: 1640, y: 240, w: 400, h: 215 };
+const NAV_MONITOR_SCREEN: Rect = { x: 1653, y: 258, w: 369, h: 188 };
+
+// The monitors' glass, corner by corner (top-left, top-right, bottom-right,
+// bottom-left, panorama pixels), and the size their live content is laid out
+// at before it's mapped onto the glass. Seen from across the cockpit, each
+// shows its live content at the screen's true perspective. The program and
+// navicomputer screens are laid out at the size their zoomed-in version will
+// have in this window (see below), so the hand-over at the end of a zoom is
+// the same layout, only sharper.
+const SURFACE_CORNERS: Record<"program" | "scanner" | "nav", [Point, Point, Point, Point]> = {
+  program: [[239, 275], [427, 275], [427, 406], [238, 406]],
+  scanner: [[475, 277], [585, 277], [586, 394], [474, 394]],
+  nav: [[1655, 260], [2020, 258], [2022, 445], [1653, 446]],
+};
+const SCANNER_LAYOUT = { width: 340, height: 362 };
+
+// The windshield view is framed by what it shows: exactly the arch, so the
+// instrument walls stay out of sight and turning to them is a surprise, down
+// to the console under the glass and the tops of the chairs. On a wide window
+// a sliver of the arch's top goes instead of the chairs.
+const FRONT: { x0: number; x1: number; top: number; bottom: number } = { x0: 650, x1: 1520, top: 36, bottom: 470 };
+// The walls: the point of the panorama at the middle of the window, and how
+// much of the panorama's width shows. The monitor view instead fills 90% of
+// the window with it.
+const VIEWS: Record<"left" | "right", { cx: number; cy: number; share: number }> = {
+  left: { cx: 0.165, cy: 0.46, share: 0.6 },
+  right: { cx: 0.835, cy: 0.46, share: 0.6 },
+};
+const MONITOR_FILL = 0.9;
+// Room for the drift, so the painting's edges never show.
+const DRIFT_ROOM = 24;
+
+// Hotspots, in panorama pixels, and the view each belongs to.
+const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: string }> = [
+  { id: "console", view: "front", rect: { x: 869, y: 429, w: 429, h: 81 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "monitor", view: "left", rect: { x: 214, y: 252, w: 386, h: 165 }, label: "Ship's computer", hint: "Projects, roles and tech" },
+  { id: "navmonitor", view: "right", rect: NAV_MONITOR, label: "Navicomputer", hint: "Chart and plot a course" },
+];
+
+// The travel display projected on the windshield: across the lower middle
+// panes, below the arc of the round centre window and above the dashboard,
+// on clear glass (panorama pixels).
+const HUD_ON_GLASS: Rect = { x: 880, y: 292, w: 412, h: 96 };
+
+// Indicator lights that pulse on the panorama (fractions of its size).
+const LIGHTS = [
+  { x: 0.054, y: 0.19, color: "#ff5533", delay: 0 },
+  { x: 0.205, y: 0.6, color: "#5aa0ff", delay: 1.1 },
+  { x: 0.44, y: 0.62, color: "#33ff88", delay: 0.5 },
+  { x: 0.56, y: 0.615, color: "#33ff88", delay: 1.6 },
+  { x: 0.946, y: 0.397, color: "#ff4433", delay: 0.8 },
+  { x: 0.772, y: 0.667, color: "#5aa0ff", delay: 2.1 },
+  { x: 0.7, y: 0.31, color: "#ffaa33", delay: 1.3 },
+];
+
+const PROGRAM_TITLES: Record<Program, string> = {
+  portfolio: "PORTFOLIO FEED",
+  narrative: "MISSION BRIEF",
+  tech: "TECH REGISTRY",
+};
+
+// Switching programs plays a short, random glitch: sometimes none at all,
+// otherwise one to three bursts of different effects with gaps between, the
+// new program cutting in partway through one of them.
+const GLITCH_NONE_CHANCE = 0.17;
+const GLITCH_KINDS: Glitch[] = ["static", "static", "bars", "rgb", "rgb", "matrix"];
+// Kept short: on a busy page (the universe renders behind the cockpit) the
+// timers run late, and bursts measured up to ~100 ms longer than set.
+const GLITCH_MAX_MS = 520;
+const between = (min: number, max: number) => min + Math.random() * (max - min);
+
+// How close to a side (share of the window's width) lights its turn control.
+const EDGE_ZONE = 0.14;
+const PAN_MS = 1250;
+const ZOOM_MS = 1100;
+
+/** The panorama's scale and offset for a view, in a window this size. */
+function placement(view: View, vw: number, vh: number) {
+  if (view === "monitor" || view === "navmonitor") {
+    const monitor = view === "monitor" ? MONITOR : NAV_MONITOR;
+    const k = MONITOR_FILL * Math.min(vw / monitor.w, vh / monitor.h);
+    const cx = monitor.x + monitor.w / 2;
+    const cy = monitor.y + monitor.h / 2;
+    return { k, tx: vw / 2 - cx * k, ty: vh / 2 - cy * k };
+  }
+  if (view === "front") {
+    // Wide enough for the arch alone, with room to drift; tall enough to
+    // cover the window whatever its shape.
+    const k = Math.max((vw + DRIFT_ROOM * 2) / (FRONT.x1 - FRONT.x0), (vh + DRIFT_ROOM * 2) / PANO_H);
+    const visible = vh / k;
+    const middle = (FRONT.top + FRONT.bottom) / 2;
+    const cy = visible >= FRONT.bottom - FRONT.top ? middle : FRONT.bottom - visible / 2;
+    const ty = Math.min(-DRIFT_ROOM, Math.max(vh - PANO_H * k + DRIFT_ROOM, vh / 2 - cy * k));
+    return { k, tx: vw / 2 - ((FRONT.x0 + FRONT.x1) / 2) * k, ty };
+  }
+  const { cx, cy, share } = VIEWS[view];
+  // Close enough to show `share` of the width, and always tall enough to
+  // cover the window, with room to drift.
+  const k = Math.max(vw / (share * PANO_W), (vh + DRIFT_ROOM * 2) / PANO_H);
+  const clamp = (value: number, size: number, frame: number) =>
+    Math.min(-DRIFT_ROOM, Math.max(frame - size + DRIFT_ROOM, value));
+  return {
+    k,
+    tx: clamp(vw / 2 - cx * PANO_W * k, PANO_W * k, vw),
+    ty: clamp(vh / 2 - cy * PANO_H * k, PANO_H * k, vh),
+  };
+}
+
+const onScreen = (rect: Rect, at: { k: number; tx: number; ty: number }) => ({
+  left: at.tx + rect.x * at.k,
+  top: at.ty + rect.y * at.k,
+  width: rect.w * at.k,
+  height: rect.h * at.k,
+});
+
+interface Props {
+  /** The moon's details for the ship's computer; null away from a moon. */
+  content: OverlayContent | null;
+  stage: CockpitStage;
+  /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
+  gone?: boolean;
+  onLeave: () => void;
+  /** The universe's navigation, shown at the windshield so you can fly from here. */
+  navigation?: React.ReactNode;
+  /** The navicomputer on the right wall: destinations, the holographic chart, targeting. */
+  navConsole?: NavConsoleProps;
+  /** What's around the ship, for the proximity scanner. */
+  getHoloBodies?: () => HoloBody[];
+  /** The ship's heading in the x/z plane, so the scanner shows its nose up. */
+  getShipHeading?: () => number;
+}
+
+const CockpitView: React.FC<Props> = ({
+  content,
+  stage,
+  gone = false,
+  onLeave,
+  navigation,
+  navConsole,
+  getHoloBodies,
+  getShipHeading,
+}) => {
+  const [view, setView] = useState<View>("front");
+  const [moving, setMoving] = useState(false);
+  // How long the current camera move takes, so the transform eases over it.
+  const [moveMs, setMoveMs] = useState(PAN_MS);
+  const [screenOn, setScreenOn] = useState(false);
+  const [near, setNear] = useState<"left" | "right" | null>(null);
+  // A side pressed from the keyboard, lit for a moment before we move.
+  const [pressed, setPressed] = useState<"left" | "right" | null>(null);
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [program, setProgram] = useState<Program | null>(null);
+  // The navicomputer's destination picked on its chart, waiting for Engage;
+  // shared by its wall screen and its close-up.
+  const [navPick, setNavPick] = useState<NavPick | null>(null);
+  // The program last run, which the monitor keeps showing from across the cockpit.
+  const [lastProgram, setLastProgram] = useState<Program | null>(null);
+  const [glitch, setGlitch] = useState<Glitch | null>(null);
+  // The gallery's maximize button: the screen fills the window.
+  const [maximized, setMaximized] = useState(false);
+  const glitchTimers = useRef<number[]>([]);
+  const [hoveredTech, setHoveredTech] = useState<number | null>(null);
+  const [lockedTech, setLockedTech] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const timers = useRef<number[]>([]);
+
+  const later = useCallback((ms: number, fn: () => void) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  }, []);
+  useEffect(
+    () => () => {
+      timers.current.forEach((t) => window.clearTimeout(t));
+      glitchTimers.current.forEach((t) => window.clearTimeout(t));
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const title = content?.title ?? "In flight";
+  const techEntries: JobTechEntry[] = content?.jobTech ?? [];
+  const hasPortfolio =
+    !!content?.moonPortfolio &&
+    content.moonPortfolio.tabs.length > 0 &&
+    content.moonPortfolio.tabs.some((t) => t.cards.length > 0);
+  const programs = useMemo<Program[]>(
+    () => (!content ? [] : hasPortfolio ? ["portfolio", "narrative", "tech"] : ["narrative", "tech"]),
+    [content, hasPortfolio],
+  );
+  // A moon's details that arrived while flying: the ship's computer calls for
+  // attention until its screen has been opened on them ("See details").
+  const [seenTitle, setSeenTitle] = useState<string | null>(null);
+  const incoming = !!content && content.title !== seenTitle;
+
+  /**
+   * Loads a program on the screen through a random glitch: never the same
+   * twice, sometimes none. A new switch cancels one still playing.
+   */
+  const run = useCallback((next: Program) => {
+    setLastProgram(next);
+    glitchTimers.current.forEach((t) => window.clearTimeout(t));
+    glitchTimers.current = [];
+    const at = (ms: number, fn: () => void) => glitchTimers.current.push(window.setTimeout(fn, ms));
+    if (Math.random() < GLITCH_NONE_CHANCE) {
+      setGlitch(null);
+      setProgram(next);
+      return;
+    }
+    const bursts = 1 + Math.floor(Math.random() * 3);
+    const swapIn = Math.floor(Math.random() * bursts);
+    let t = 0;
+    let swapped = false;
+    for (let i = 0; i < bursts && t < GLITCH_MAX_MS; i += 1) {
+      const kind = GLITCH_KINDS[Math.floor(Math.random() * GLITCH_KINDS.length)];
+      const length = kind === "matrix" ? between(160, 320) : between(40, 150);
+      const start = t;
+      at(start, () => setGlitch(kind));
+      if (i === swapIn) {
+        swapped = true;
+        at(start + length * between(0.3, 0.7), () => setProgram(next));
+      }
+      t += length;
+      at(t, () => setGlitch(null));
+      t += between(30, 110);
+    }
+    // If the time ran out before the swap's turn, cut in at the end.
+    if (!swapped) at(t, () => setProgram(next));
+  }, []);
+
+  /** Moves the camera over the panorama, then settles. */
+  const go = useCallback(
+    (next: View, ms: number, then?: () => void) => {
+      setMoving(true);
+      setMoveMs(ms);
+      setNear(null);
+      setView(next);
+      later(ms, () => {
+        setMoving(false);
+        then?.();
+      });
+    },
+    [later],
+  );
+
+  /** Zoom into the Falcon monitor, then switch its screen on with a program. */
+  const openComputer = useCallback(() => {
+    if (moving) return;
+    const zoomIn = () =>
+      go("monitor", ZOOM_MS, () => {
+        setScreenOn(true);
+        if (content) setSeenTitle(content.title);
+        // The wall screen was already showing a program: carry on with it,
+        // straight away (no glitch, which would leave the screen empty and
+        // the painting showing through for a moment).
+        const carry = lastProgram ?? programs[0];
+        if (carry) {
+          setLastProgram(carry);
+          setProgram(carry);
+        }
+      });
+    if (view === "left") zoomIn();
+    else if (view !== "monitor") go("left", PAN_MS, zoomIn);
+  }, [content, go, lastProgram, moving, programs, view]);
+
+  /** Zoom into the right wall's big monitor, where the navicomputer runs. */
+  const openNavComputer = useCallback(() => {
+    if (moving || !navConsole) return;
+    if (view === "right") go("navmonitor", ZOOM_MS);
+    else if (view !== "navmonitor") go("right", PAN_MS, () => go("navmonitor", ZOOM_MS));
+  }, [go, moving, navConsole, view]);
+
+  /** Out of the navicomputer, back to the right wall. */
+  const leaveNavComputer = useCallback(() => {
+    if (moving || view !== "navmonitor") return;
+    go("right", ZOOM_MS);
+  }, [go, moving, view]);
+
+  /** Out of the monitor, back to the left wall. */
+  const leaveComputer = useCallback(() => {
+    if (moving || view !== "monitor") return;
+    setMaximized(false);
+    setScreenOn(false);
+    setProgram(null);
+    go("left", ZOOM_MS);
+  }, [go, moving, view]);
+
+  // Where each side of the window takes us from here, and its name. From the
+  // monitor, both sides back out to the wall it's on. The way back to the
+  // windshield shows just its arrow (`quiet`): you can see where it goes.
+  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean; alert?: boolean }>> =
+    view === "front"
+      ? {
+          left: { to: "left", label: incoming ? `Incoming: ${content?.title}` : "Ship's computer", alert: incoming },
+          right: { to: "right", label: "Systems" },
+        }
+      : view === "left"
+        ? { right: { to: "front", label: "Windshield", quiet: true } }
+        : view === "right"
+          ? { left: { to: "front", label: "Windshield", quiet: true } }
+          : view === "navmonitor"
+            ? { left: { to: "right", label: "Systems" }, right: { to: "right", label: "Systems" } }
+            : { left: { to: "left", label: "Instrument panel" }, right: { to: "left", label: "Instrument panel" } };
+  const turn = (side: "left" | "right") => {
+    const target = turns[side];
+    if (!target || moving) return;
+    if (view === "monitor") leaveComputer();
+    else if (view === "navmonitor") leaveNavComputer();
+    else go(target.to, PAN_MS);
+  };
+  /** From the keyboard: light the side's zone for a moment, then go. */
+  const pressSide = (side: "left" | "right") => {
+    if (!turns[side] || moving || pressed) return;
+    setPressed(side);
+    later(240, () => {
+      setPressed(null);
+      turn(side);
+    });
+  };
+
+  // The painting drifts against the mouse (CSS variables, so drifting doesn't
+  // re-render); a side we can turn toward lights up as the mouse nears it.
+  const onPointerMove = useCallback((event: React.PointerEvent) => {
+    const root = rootRef.current;
+    if (!root) return;
+    const x = event.clientX / window.innerWidth;
+    const y = event.clientY / window.innerHeight;
+    root.style.setProperty("--mx", (x * 2 - 1).toFixed(3));
+    root.style.setProperty("--my", (y * 2 - 1).toFixed(3));
+    const side = x < EDGE_ZONE ? "left" : x > 1 - EDGE_ZONE ? "right" : null;
+    setNear((current) => (current === side ? current : side));
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (stage !== "inside" || moving) return;
+      if (maximized) {
+        if (event.key === "Escape") setMaximized(false);
+        return;
+      }
+      if (event.key === "Escape") {
+        if (view === "monitor") leaveComputer();
+        else if (view === "navmonitor") leaveNavComputer();
+        else if (view !== "front") go("front", PAN_MS);
+        else onLeave();
+      } else if (event.key === "ArrowLeft") {
+        pressSide("left");
+      } else if (event.key === "ArrowRight") {
+        pressSide("right");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const at = placement(view, size.w, size.h);
+  // A wall's live screens run while it's in view or being zoomed into or out
+  // of; once a zoom lands, the full-size screen takes over.
+  const showLeftScreens = view === "left" || (view === "monitor" && (moving || !screenOn));
+  // Each wall screen's layout size: its zoomed-in size in this window.
+  const zoomedSize = (screen: Rect, monitorView: "monitor" | "navmonitor") => {
+    const zoomed = placement(monitorView, size.w, size.h);
+    return { width: Math.round(screen.w * zoomed.k), height: Math.round(screen.h * zoomed.k) };
+  };
+  const programLayout = zoomedSize(MONITOR_SCREEN, "monitor");
+  const navLayout = zoomedSize(NAV_MONITOR_SCREEN, "navmonitor");
+  const showNavScreen = view === "right" || (view === "navmonitor" && moving);
+  const shownProgram: Program | null = content ? (program ?? lastProgram ?? programs[0] ?? null) : null;
+  /** A program as seen from across the cockpit: the real thing, for looking at only. */
+  const programBody = (which: Program | null) => {
+    if (!content) {
+      return <p className="cockpit-screen__empty">No transmissions. Fly to a job&apos;s moon to read its records here.</p>;
+    }
+    if (which === "portfolio" && content.moonPortfolio) {
+      return <MoonOrbitHtmlPortfolio portfolio={content.moonPortfolio} isExpanded={false} onToggleExpand={() => undefined} />;
+    }
+    if (which === "narrative") {
+      return (
+        <MoonOrbitHtmlNarrative
+          title={title}
+          subtitle={content.subtitle}
+          sections={content.sections ?? []}
+          lockedHighlightTerms={[]}
+          previewHighlightTerms={[]}
+        />
+      );
+    }
+    if (which === "tech") {
+      return (
+        <MoonOrbitHtmlTechChips
+          techEntries={techEntries}
+          hoveredIndex={null}
+          lockedIndex={null}
+          onHover={() => undefined}
+          onSelect={() => undefined}
+        />
+      );
+    }
+    return null;
+  };
+  const lockedTerms = lockedTech !== null && techEntries[lockedTech] ? techEntries[lockedTech].highlightMatches : [];
+  const previewTerms = hoveredTech !== null && techEntries[hoveredTech] ? techEntries[hoveredTech].highlightMatches : [];
+
+  // Rendered into the page body, outside the universe's own controls (which
+  // hide while the cockpit is open).
+  return createPortal(
+    <div
+      ref={rootRef}
+      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}`}
+      role="dialog"
+      aria-label={`${title} — cockpit`}
+      onPointerMove={onPointerMove}
+      onPointerLeave={() => setNear(null)}
+    >
+      <div className="cockpit-drift">
+        <div
+          className="cockpit-pano"
+          style={{
+            width: PANO_W,
+            height: PANO_H,
+            transform: `translate(${at.tx}px, ${at.ty}px) scale(${at.k})`,
+            transitionDuration: `${moveMs}ms`,
+          }}
+        >
+          <img src={PANORAMA} alt="The Falcon's cockpit: the windshield, with instrument walls either side" draggable={false} />
+          {LIGHTS.map((light, i) => (
+            <i
+              key={i}
+              className="cockpit-light"
+              style={{ left: `${light.x * 100}%`, top: `${light.y * 100}%`, color: light.color, animationDelay: `${light.delay}s` }}
+            />
+          ))}
+          {/* Live screens on the painted monitors, seen from across the cockpit. */}
+          {showLeftScreens && (
+            <>
+              <MonitorSurface corners={SURFACE_CORNERS.program} {...programLayout}>
+                <div className="cockpit-screen cockpit-screen--running cockpit-surface__screen">
+                  <div className="cockpit-screen__tabs">
+                    {programs.map((key) => (
+                      <span key={key} className={`cockpit-surface__tab${shownProgram === key ? " is-active" : ""}`}>
+                        {PROGRAM_TITLES[key]}
+                      </span>
+                    ))}
+                    <span className="cockpit-screen__company">{title}</span>
+                  </div>
+                  <div className="cockpit-screen__body">{programBody(shownProgram)}</div>
+                </div>
+              </MonitorSurface>
+              {getHoloBodies && (
+                <MonitorSurface corners={SURFACE_CORNERS.scanner} {...SCANNER_LAYOUT}>
+                  <CockpitScanner getBodies={getHoloBodies} getHeading={getShipHeading} />
+                </MonitorSurface>
+              )}
+            </>
+          )}
+          {showNavScreen && navConsole && (
+            <MonitorSurface corners={SURFACE_CORNERS.nav} {...navLayout}>
+              <CockpitNavConsole
+                {...navConsole}
+                picked={navPick}
+                onPick={setNavPick}
+                style={{ left: 0, top: 0, width: "100%", height: "100%" }}
+              />
+            </MonitorSurface>
+          )}
+        </div>
+
+        {/* Hotspots, placed in window pixels so their labels keep their size. */}
+        {!moving &&
+          SPOTS.filter((spot) => spot.view === view).map((spot) => (
+            <button
+              key={spot.id}
+              type="button"
+              className="cockpit-spot"
+              style={onScreen(spot.rect, at)}
+              onClick={spot.id === "navmonitor" ? openNavComputer : openComputer}
+            >
+              <span className="cockpit-spot__label">
+                <b>{spot.label}</b>
+                <i>{spot.hint}</i>
+              </span>
+            </button>
+          ))}
+
+        {/* Travel messages and readouts on the glass, at the windshield. */}
+        {/* Mounted for the whole visit so it misses nothing; seen only at the windshield. */}
+        <CockpitHud style={onScreen(HUD_ON_GLASS, at)} hidden={view !== "front" || moving || stage !== "inside"} />
+
+        {/* The navicomputer, live over the right wall's zoomed monitor. */}
+        {view === "navmonitor" && !moving && navConsole && (
+          <CockpitNavConsole
+            {...navConsole}
+            active
+            picked={navPick}
+            onPick={setNavPick}
+            style={onScreen(NAV_MONITOR_SCREEN, at)}
+          />
+        )}
+
+        {/* The monitor's screen, live HTML over the zoomed painting so it stays sharp. */}
+        {view === "monitor" && screenOn && (
+          <div
+            className={`cockpit-screen${screenOn ? " cockpit-screen--on" : ""}${program ? " cockpit-screen--running" : ""}`}
+            style={
+              maximized
+                ? { left: 12, top: 12, width: "calc(100% - 24px)", height: "calc(100% - 24px)" }
+                : onScreen(MONITOR_SCREEN, at)
+            }
+          >
+            <nav className="cockpit-screen__tabs" aria-label="Programs">
+              {programs.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={program === key ? "is-active" : ""}
+                  onClick={() => {
+                    if (key !== "portfolio") setMaximized(false);
+                    run(key);
+                  }}
+                >
+                  {PROGRAM_TITLES[key]}
+                </button>
+              ))}
+              <span className="cockpit-screen__company">{title}</span>
+            </nav>
+            <div className={`cockpit-screen__body${glitch === "rgb" ? " cockpit-screen__body--rgb" : ""}`}>
+              {!content && (
+                <p className="cockpit-screen__empty">No transmissions. Fly to a job&apos;s moon to read its records here.</p>
+              )}
+              {program === "portfolio" && content?.moonPortfolio && (
+                <MoonOrbitHtmlPortfolio
+                  portfolio={content.moonPortfolio}
+                  isExpanded={maximized}
+                  onToggleExpand={() => setMaximized((current) => !current)}
+                />
+              )}
+              {program === "narrative" && (
+                <MoonOrbitHtmlNarrative
+                  title={title}
+                  subtitle={content?.subtitle}
+                  sections={content?.sections ?? []}
+                  lockedHighlightTerms={lockedTerms}
+                  previewHighlightTerms={previewTerms}
+                />
+              )}
+              {program === "tech" && (
+                <MoonOrbitHtmlTechChips
+                  techEntries={techEntries}
+                  hoveredIndex={hoveredTech}
+                  lockedIndex={lockedTech}
+                  onHover={setHoveredTech}
+                  onSelect={(index) => setLockedTech((prev) => (prev === index ? null : index))}
+                />
+              )}
+            </div>
+            <MatrixEffect visible={glitch === "matrix"} color="#2a9968" className="cockpit-screen__matrix" />
+            <TVStaticOverlay
+              active={glitch === "static" || glitch === "bars"}
+              mode={glitch === "bars" ? "bars" : "static"}
+              className="cockpit-screen__static"
+              intensity={1}
+              tint="rgba(60, 200, 255, 0.1)"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="cockpit-vignette" aria-hidden="true" />
+
+      {/* Each side of the window is a clickable strip where there's somewhere to
+          go, lit as the mouse nears it, its arrow pointing the way. */}
+      {(["left", "right"] as const).map((side) =>
+        turns[side] ? (
+          <button
+            key={side}
+            type="button"
+            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}${turns[side]!.alert ? " is-alert" : ""}`}
+            aria-label={turns[side]!.label}
+            title={turns[side]!.label}
+            onClick={() => turn(side)}
+          >
+            <span className="cockpit-turn__sign">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d={side === "left" ? "M15 4l-8 8 8 8" : "M9 4l8 8-8 8"} />
+              </svg>
+              {!turns[side]!.quiet && <span>{turns[side]!.label}</span>}
+            </span>
+          </button>
+        ) : null,
+      )}
+
+      {navigation && view === "front" && !moving && stage === "inside" && (
+        <div className="cockpit-navigation">{navigation}</div>
+      )}
+
+      <div className="cockpit-bar">
+        <button type="button" className="cockpit-button cockpit-button--leave" onClick={onLeave}>
+          Leave cockpit
+        </button>
+        <span className="cockpit-bar__company">{title}</span>
+      </div>
+
+      <div className="cockpit-curtain" aria-hidden="true" />
+    </div>,
+    document.body,
+  );
+};
+
+export default CockpitView;

@@ -11,13 +11,15 @@ const PAGE_SIZE = 24;
 interface MediaPickerProps {
   value: string | undefined;
   onChange: (mediaId: string) => void;
+  /** For an optional image: shows a Remove button that calls this. */
+  onClear?: () => void;
 }
 
 /**
  * Chooses an image from the media library. It opens as a panel inside the page
  * rather than a pop-up, so the editor stays one continuous form.
  */
-export function MediaPicker({ value, onChange }: MediaPickerProps) {
+export function MediaPicker({ value, onChange, onClear }: MediaPickerProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -64,6 +66,11 @@ export function MediaPicker({ value, onChange }: MediaPickerProps) {
         <ButtonComponent cssClass="e-small e-outline e-primary" onClick={() => setOpen((current) => !current)}>
           {open ? "Close library" : value ? "Change image" : "Choose image"}
         </ButtonComponent>
+        {onClear && value ? (
+          <ButtonComponent cssClass="e-small e-flat e-outline" onClick={onClear}>
+            Remove image
+          </ButtonComponent>
+        ) : null}
       </div>
 
       <ImagePreview image={previewing && selected ? selected : null} onClose={() => setPreviewing(false)} />

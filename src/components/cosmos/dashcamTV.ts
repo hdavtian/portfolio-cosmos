@@ -29,6 +29,9 @@ export interface DashcamController {
     scene: THREE.Scene,
   ): void;
   setCanvas(canvas: HTMLCanvasElement | null): void;
+  /** Another screen showing the feed (e.g. the cockpit's navicomputer), alongside the panel's. */
+  addDisplay(canvas: HTMLCanvasElement): void;
+  removeDisplay(canvas: HTMLCanvasElement): void;
   fadeOut(): void;
   dispose(): void;
 }
@@ -67,7 +70,12 @@ export function createDashcamController(): DashcamController {
   dcAmbient.layers.enableAll();
   let lightsInScene = false;
 
+  // The feed is drawn once into its own canvas and copied to every screen
+  // showing it: the universe's panel (setCanvas) and any others (addDisplay).
   let ctx: CanvasRenderingContext2D | null = null;
+  let feedCanvas: HTMLCanvasElement | null = null;
+  let panelCanvas: HTMLCanvasElement | null = null;
+  const displays = new Set<HTMLCanvasElement>();
   const pixBuf = new Uint8Array(DC_WIDTH * DC_HEIGHT * 4);
 
   let ghostCanvas: HTMLCanvasElement | null = null;
@@ -333,19 +341,39 @@ export function createDashcamController(): DashcamController {
     phaseCallback = cb;
   }
 
+  function ensureFeed() {
+    if (feedCanvas) return;
+    feedCanvas = document.createElement("canvas");
+    feedCanvas.width = DC_WIDTH;
+    feedCanvas.height = DC_HEIGHT;
+    ctx = feedCanvas.getContext("2d");
+    ghostCanvas = document.createElement("canvas");
+    ghostCanvas.width = DC_WIDTH;
+    ghostCanvas.height = DC_HEIGHT;
+    ghostCtx = ghostCanvas.getContext("2d");
+  }
+
+  function addDisplay(c: HTMLCanvasElement) {
+    ensureFeed();
+    c.width = DC_WIDTH;
+    c.height = DC_HEIGHT;
+    displays.add(c);
+  }
+
+  function removeDisplay(c: HTMLCanvasElement) {
+    displays.delete(c);
+  }
+
   function setCanvas(c: HTMLCanvasElement | null) {
-    if (c) {
-      c.width = DC_WIDTH;
-      c.height = DC_HEIGHT;
-      ctx = c.getContext("2d");
-      ghostCanvas = document.createElement("canvas");
-      ghostCanvas.width = DC_WIDTH;
-      ghostCanvas.height = DC_HEIGHT;
-      ghostCtx = ghostCanvas.getContext("2d");
-    } else {
-      ctx = null;
-      ghostCanvas = null;
-      ghostCtx = null;
+    if (panelCanvas) displays.delete(panelCanvas);
+    panelCanvas = c;
+    if (c) addDisplay(c);
+  }
+
+  function copyToDisplays() {
+    if (!feedCanvas) return;
+    for (const display of displays) {
+      display.getContext("2d")?.drawImage(feedCanvas, 0, 0);
     }
   }
 
@@ -377,6 +405,18 @@ export function createDashcamController(): DashcamController {
   ) {
     if (phase === "hidden") return;
     void deltaMs;
+    // Nobody watching: nothing to draw (and no extra render of the scene).
+    if (displays.size === 0) {
+      if (phase === "outro_terminator" && performance.now() - phaseStart >= OUTRO_MS) {
+        removeLightsFromScene(scene);
+        setPhaseInternal("hidden");
+      }
+      if (phase === "intro" && performance.now() - phaseStart >= INTRO_MS) setPhaseInternal("static_pre");
+      if (phase === "static_pre" && performance.now() - phaseStart >= (STATIC_BURST_MS + STATIC_GAP_MS) * burstTotal) {
+        setPhaseInternal("live_feed");
+      }
+      return;
+    }
 
     const elapsed = performance.now() - phaseStart;
 
@@ -405,7 +445,7 @@ export function createDashcamController(): DashcamController {
       }
 
       case "live_feed": {
-        if (!ctx) break; // inactive tab — skip rendering
+        if (!ctx) break;
         updateDashcamCamera();
         frameTick++;
 
@@ -455,6 +495,7 @@ export function createDashcamController(): DashcamController {
         break;
       }
     }
+    copyToDisplays();
   }
 
   function fadeOut() {
@@ -470,6 +511,9 @@ export function createDashcamController(): DashcamController {
     }
     setPhaseInternal("hidden");
     ctx = null;
+    feedCanvas = null;
+    panelCanvas = null;
+    displays.clear();
     ghostCanvas = null;
     ghostCtx = null;
     shipRef = null;
@@ -483,6 +527,8 @@ export function createDashcamController(): DashcamController {
     begin,
     update,
     setCanvas,
+    addDisplay,
+    removeDisplay,
     fadeOut,
     dispose,
   };

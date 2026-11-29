@@ -350,6 +350,30 @@ export class StarDestroyerMoments {
     return FALCON_LENGTH * SD_LENGTH_FALCONS;
   }
 
+  /**
+   * While the patrol is on, a moment that ends lets the ship go where it is
+   * (the patrol carries on from there) instead of parking it.
+   */
+  releaseOnFinish = false;
+
+  /** A moment has run its course: park the ship, or let the patrol have it. */
+  private finish(): void {
+    if (!this.releaseOnFinish) {
+      this.park();
+      return;
+    }
+    this.phase = "parked";
+    this.phaseTime = 0;
+    this.flyAnchor = null;
+    this.flySpec = null;
+    this.setLook(0, false);
+  }
+
+  /** The ship at its true size (the patrol flies it at that size). */
+  useTrueScale(): void {
+    this.sd.scale.setScalar(this.trueScale());
+  }
+
   park(): void {
     this.phase = "parked";
     this.phaseTime = 0;
@@ -501,7 +525,7 @@ export class StarDestroyerMoments {
       const total = flyoverDuration(spec);
       // Fade the extra glow out as it gets small in the distance.
       this.setLook(1 - THREE.MathUtils.smoothstep(t / Math.max(1e-3, total), 0.85, 1), true);
-      if (t >= total) this.park();
+      if (t >= total) this.finish();
       return;
     }
 
@@ -525,7 +549,7 @@ export class StarDestroyerMoments {
       const u = Math.min(1, this.phaseTime / ESCORT_OUT_SECONDS);
       this.escortAlong = ESCORT_AHEAD + ESCORT_OUT_DISTANCE * u * u * u;
       if (u >= 1) {
-        this.park();
+        this.finish();
         return;
       }
     }

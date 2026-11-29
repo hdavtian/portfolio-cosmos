@@ -1,10 +1,11 @@
 import type { Experience } from "@hd/content-schema";
 import { ButtonComponent, CheckBoxComponent } from "@syncfusion/ej2-react-buttons";
 import { DropDownListComponent } from "@syncfusion/ej2-react-dropdowns";
-import { TextBoxComponent } from "@syncfusion/ej2-react-inputs";
+import { ColorPickerComponent, TextBoxComponent, type ColorPickerEventArgs } from "@syncfusion/ej2-react-inputs";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ListEditor } from "../components/ListEditor";
+import { MediaPicker } from "../components/MediaPicker";
 import { SkillsUsedEditor } from "../components/SkillsUsedEditor";
 import { useStatus } from "../lib/status";
 import { fieldLabel } from "../lib/validationMessages";
@@ -38,6 +39,9 @@ const EMPTY: Experience = {
   skillsUsed: [],
   includeOnResume: true,
 };
+
+// Where the color picker starts when a moon is first given its own color.
+const DEFAULT_MOON_COLOR = "#8fb8ff";
 
 // How a memory is drawn as it flies past the moon (D13/D14).
 const MEMORY_STYLES = [
@@ -228,6 +232,39 @@ function ExperienceEditor({ initial, initialVersion, updatedBy, isNew }: EditorP
             value={draft.droneIntroText}
             input={(e: { value: string }) => set("droneIntroText", e.value)}
           />
+        </Field>
+        <Field
+          label="Moon skin"
+          hint="Image wrapped around this job's moon in the cosmos. Leave blank to use the job's portfolio screenshots."
+          error={fieldErrors.moonSkin ?? fieldErrors["moonSkin.mediaId"]}
+        >
+          <MediaPicker
+            value={draft.moonSkin?.mediaId}
+            onChange={(mediaId) => set("moonSkin", { mediaId })}
+            onClear={() => set("moonSkin", undefined)}
+          />
+        </Field>
+        <Field
+          label="Moon color"
+          hint="Glow and polar color of the moon in the cosmos. Leave unticked to use the color of the job's portfolio core."
+          error={fieldErrors.moonColor}
+        >
+          <CheckBoxComponent
+            checked={draft.moonColor !== undefined}
+            label="Give the moon its own color"
+            change={(args: { checked?: boolean }) => set("moonColor", args.checked ? draft.moonColor ?? DEFAULT_MOON_COLOR : undefined)}
+          />
+          {draft.moonColor !== undefined ? (
+            <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 10 }}>
+              <ColorPickerComponent
+                value={draft.moonColor}
+                modeSwitcher={false}
+                showButtons={false}
+                change={(args: ColorPickerEventArgs) => set("moonColor", args.currentValue.hex.slice(0, 7))}
+              />
+              <span className="admin-status">{draft.moonColor}</span>
+            </div>
+          ) : null}
         </Field>
       </section>
 

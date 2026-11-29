@@ -4,7 +4,8 @@ import {
   ORBIT_ALTITUDE_MULT,
   ORBIT_HOLD_DURATION,
   ORBIT_ENTRY_DURATION,
-  ORBIT_DRIFT_AMP,
+  ORBIT_DRIFT_SHIP_LENGTHS,
+  SHIP_MODEL_LENGTH,
   ORBIT_DRIFT_FREQ,
   ORBIT_CAM_BEHIND,
   ORBIT_CAM_ABOVE,
@@ -412,7 +413,8 @@ export const useMoonOrbit = (
         const driftTime = orbitDriftTimeRef.current;
         // Ease-in drift so orbit start does not look like a "bounce/pop".
         const driftRamp = THREE.MathUtils.clamp(driftTime / 1.1, 0, 1);
-        const driftAmt = moonR * ORBIT_DRIFT_AMP;
+        // Sized by the ship (its current scale), not the moon.
+        const driftAmt = shipObj.scale.x * SHIP_MODEL_LENGTH * ORBIT_DRIFT_SHIP_LENGTHS;
         const freq = ORBIT_DRIFT_FREQ * Math.PI * 2;
 
         _tangentA.crossVectors(outward, _up).normalize();

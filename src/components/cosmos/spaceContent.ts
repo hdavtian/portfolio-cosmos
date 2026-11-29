@@ -27,6 +27,8 @@ import type { PortfolioCoreSeed, PortfolioSeedMedia, PortfolioSeedVariant } from
 export type SpaceJob = Omit<Experience, "jobMemories"> & {
   jobTech: Array<{ label: string; highlightMatches: string[] }>;
   jobMemories: Array<{ text: string; type: "tech" | "memory" | "code" }>;
+  /** Address of the moon skin picked in the admin (HD-15), if any. */
+  moonSkinUrl?: string;
 };
 
 export interface SpaceResume {
@@ -109,6 +111,7 @@ export function spaceContentFromRelease(release: Release): SpaceContent {
       .filter((use): use is typeof use & { name: string } => Boolean(use.name));
     return {
       ...entry,
+      moonSkinUrl: entry.moonSkin ? mediaUrl(release, entry.moonSkin.mediaId) || undefined : undefined,
       jobTech: uses
         .filter((use) => use.surfaces.includes("moonLabel"))
         .map((use) => ({ label: use.name, highlightMatches: use.highlightMatches })),

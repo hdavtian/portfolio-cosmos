@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { httpUrlSchema, slugSchema, sortOrderSchema, yearMonthSchema } from "./primitives.js";
+import {
+  hexColorSchema,
+  httpUrlSchema,
+  mediaRefSchema,
+  slugSchema,
+  sortOrderSchema,
+  yearMonthSchema,
+} from "./primitives.js";
 
 const text = (max = 500) => z.string().trim().min(1).max(max);
 
@@ -140,6 +147,15 @@ export const experienceSchema = z.object({
   // Left out while the job is still current; the sites show "Present".
   endDate: yearMonthSchema.optional(),
   droneIntroText: text(2000),
+  /**
+   * The image wrapped round the job's moon in the cosmos (HD-15). Missing
+   * means the moon uses the job's portfolio screenshots. Nested so the key is
+   * `mediaId`, which is what storage, publishing and the media library's
+   * "in use" check all look for.
+   */
+  moonSkin: z.object({ mediaId: mediaRefSchema }).optional(),
+  /** The moon's glow and polar color (HD-15). Missing means its portfolio core's color. */
+  moonColor: hexColorSchema.optional(),
   positions: z.array(positionSchema).min(1),
   projects: z.array(experienceProjectSchema).default([]),
   jobMemories: z.array(jobMemorySchema).default([]),

@@ -81,6 +81,9 @@ export class SpaceshipNavigationSystem {
 
   private currentSpeed = 0;
   private targetSpeed = 0;
+  // A multiplier on the speed aimed for (HD-15: the moon reveal slows the
+  // approach to watch its scan). Eased toward like any other speed change.
+  private speedScale = 1;
   private isTurboActive = false;
   private lastLogTime = 0; // For throttled logging
   private avoidanceMemory: { id: string; timestamp: number } | null = null;
@@ -211,6 +214,7 @@ export class SpaceshipNavigationSystem {
 
     this.currentSpeed = 0;
     this.targetSpeed = 0;
+    this.speedScale = 1;
     this.isTurboActive = false;
     this.smoothedTargetPos = null;
     this.smoothedTargetVelocity = null;
@@ -487,6 +491,11 @@ export class SpaceshipNavigationSystem {
     return predictedPosition;
   }
 
+  /** Scales the speed the autopilot aims for, 0..1; 1 is normal. */
+  public setSpeedScale(scale: number): void {
+    this.speedScale = Math.min(1, Math.max(0, scale));
+  }
+
   /**
    * Calculate appropriate speed based on distance
    */
@@ -505,6 +514,7 @@ export class SpaceshipNavigationSystem {
       // Disable turbo during deceleration
       this.isTurboActive = false;
     }
+    this.targetSpeed *= this.speedScale;
   }
 
   /**

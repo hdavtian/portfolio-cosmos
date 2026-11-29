@@ -2316,6 +2316,11 @@ export class HologramDroneDisplay {
       const wrapped = this.wrapText(ctx, line, w - 2 * PADDING - 30);
       for (const wl of wrapped) {
         if (y > h - PADDING) break;
+        // A blank line keeps its space but gets no bullet.
+        if (!wl.trim()) {
+          y += 28;
+          continue;
+        }
         ctx.fillStyle = ACCENT_COLOR;
         ctx.globalAlpha = 0.6;
         ctx.fillText("▸", PADDING, y);

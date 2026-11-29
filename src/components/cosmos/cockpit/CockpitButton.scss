@@ -1,0 +1,72 @@
+// HD-16: the universe's "Cockpit view" button, beside Show Console. Greyed
+// out where the cockpit can't be; its tooltip says why.
+.cosmos-cockpit-button {
+  position: absolute;
+  top: 14px;
+  right: 118px;
+  z-index: 10002;
+  padding: 6px 10px;
+  border: 1px solid rgba(122, 201, 255, 0.55);
+  border-radius: 8px;
+  background: rgba(8, 20, 36, 0.84);
+  color: rgba(192, 236, 255, 0.95);
+  box-shadow: 0 0 12px rgba(75, 163, 255, 0.2);
+  font: 700 10px / 1.1 "Rajdhani", "Segoe UI", sans-serif;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background 0.2s,
+    opacity 0.2s;
+
+  &:hover:not(:disabled) {
+    background: rgba(30, 70, 110, 0.9);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+}
+
+// HD-16: the Star Destroyer's patrol switch, beside Cockpit view.
+.cosmos-patrol-button {
+  position: absolute;
+  top: 14px;
+  right: 214px;
+  z-index: 10002;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid rgba(122, 201, 255, 0.55);
+  border-radius: 8px;
+  background: rgba(8, 20, 36, 0.84);
+  color: rgba(192, 236, 255, 0.95);
+  box-shadow: 0 0 12px rgba(75, 163, 255, 0.2);
+  font: 700 10px / 1.1 "Rajdhani", "Segoe UI", sans-serif;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background: rgba(30, 70, 110, 0.9);
+  }
+
+  &.is-on {
+    border-color: rgba(255, 110, 90, 0.7);
+    box-shadow: 0 0 12px rgba(255, 80, 60, 0.25);
+  }
+}
+
+.cosmos-patrol-button__lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(160, 180, 200, 0.45);
+
+  .cosmos-patrol-button.is-on & {
+    background: #ff5a44;
+    box-shadow: 0 0 6px #ff5a44;
+  }
+}

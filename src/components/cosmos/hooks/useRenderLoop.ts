@@ -9,6 +9,7 @@ import type { DashcamController } from "../dashcamTV";
 import { applyEngineGlow } from "../engineGlow";
 import { computeFalconFollowCameraPose } from "../falconFollowCameraPose";
 import { applyIdleCameraSway, updateIdleShipHover } from "../idleShipHover";
+import { renderHoloDisplays } from "../cockpit/holoChart3D";
 import { getCosmosPerfFlags } from "../perfConfig";
 import { PhysicsTravelAnchor } from "../PhysicsTravelAnchor";
 import { physicsWorld } from "../PhysicsWorld";
@@ -1783,7 +1784,20 @@ export const useRenderLoop = () => {
                 const ct = camInstr.cameraTarget;
                 const lf = camInstr.lerpFactor;
 
-                if (!insideShipRef.current) {
+                // HD-16: the cockpit drives the camera while it's open.
+                const cockpitCamera = (params as Record<string, unknown>).cockpitCameraRef as
+                  | React.MutableRefObject<
+                      | ((
+                          instruction: typeof camInstr,
+                          camera: THREE.PerspectiveCamera,
+                          controls: typeof cc,
+                        ) => boolean)
+                      | null
+                    >
+                  | undefined;
+                if (cockpitCamera?.current?.(camInstr, camera as THREE.PerspectiveCamera, cc)) {
+                  if (cc.enabled) cc.enabled = false;
+                } else if (!insideShipRef.current) {
                   if (camInstr.userCameraFree) {
                     orbitUserCamFree = true;
                     if (!cc.enabled) cc.enabled = true;
@@ -2711,6 +2725,15 @@ export const useRenderLoop = () => {
               !shipStagingModeRef.current &&
               !shipCinematicRef.current?.active &&
               !manualFlightModeRef.current));
+
+        // HD-16: from the cockpit, the camera is set last, wherever the ship is.
+        const cockpitFrame = (params as Record<string, unknown>).cockpitFrameRef as
+          | React.MutableRefObject<((camera: THREE.PerspectiveCamera) => void) | null>
+          | undefined;
+        cockpitFrame?.current?.(camera as THREE.PerspectiveCamera);
+        // HD-16: the navicomputer's 3D chart borrows this renderer for a
+        // corner of the canvas, then the frame below draws over it.
+        renderHoloDisplays(renderer, performance.now());
 
         if (loadPhaseActive) {
           renderer.render(scene, camera);
