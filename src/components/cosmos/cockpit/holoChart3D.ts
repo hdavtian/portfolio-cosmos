@@ -81,7 +81,10 @@ const HEIGHT: Record<HoloBody["kind"], number> = {
   anchor: 0.9,
   moon: 0.55,
   ship: 0.45,
+  destroyer: 0.8,
 };
+/** How long each vessel's model is drawn on the chart (chart units). */
+const VESSEL_LENGTH = { ship: 0.5, destroyer: 1.3 };
 const CYAN = 0x6edcff;
 /** Each kind's size on the chart (radius, chart units), for placing its name above it. */
 const RADIUS: Record<HoloBody["kind"], number> = {
@@ -89,7 +92,8 @@ const RADIUS: Record<HoloBody["kind"], number> = {
   planet: 0.34,
   anchor: 0.26,
   moon: 0.16,
-  ship: 0.17,
+  ship: 0.2,
+  destroyer: 0.45,
 };
 const cameraUp = new THREE.Vector3();
 
@@ -104,7 +108,11 @@ export const FIT_VIEW = { elevation: 0.62, distance: 27 };
 
 interface Node {
   group: THREE.Group;
-  body: THREE.Mesh;
+  body: THREE.Object3D;
+  /** A vessel's copy of its model: turned as the real one each frame. */
+  vessel?: THREE.Object3D;
+  /** The model it copies, so a new model (a reload) makes a new copy. */
+  source?: THREE.Object3D;
   pillar: THREE.Line;
   shadow: THREE.Mesh;
   /** Where the label and brackets go: the top of the body. */
@@ -286,17 +294,29 @@ export class HoloChart3D {
         );
         break;
       case "ship":
+      case "destroyer":
       default:
+        // Until the model is there, a small marker.
         mesh = new THREE.Mesh(
           this.geometries.ship,
-          this.material(new THREE.MeshBasicMaterial({ color: 0xffd678 })),
+          this.material(
+            new THREE.MeshBasicMaterial({
+              color: body.kind === "destroyer" ? 0xff8273 : 0xffd678,
+            }),
+          ),
         );
         break;
     }
     mesh.position.y = HEIGHT[body.kind];
     group.add(mesh);
     const color =
-      body.kind === "ship" ? 0xffd678 : body.kind === "sun" ? 0xffb050 : CYAN;
+      body.kind === "ship"
+        ? 0xffd678
+        : body.kind === "destroyer"
+          ? 0xff8273
+          : body.kind === "sun"
+            ? 0xffb050
+            : CYAN;
     const pillar = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([
         new THREE.Vector3(0, 0, 0),
@@ -396,7 +416,7 @@ export class HoloChart3D {
       node.group.position.set(x, 0, z);
       // A moon's surface is composed after the moon exists: wear it once it's there.
       if (b.kind === "moon") {
-        const material = node.body.material as THREE.MeshStandardMaterial;
+        const material = (node.body as THREE.Mesh).material as THREE.MeshStandardMaterial;
         const texture = b.texture ?? null;
         if (material.map !== texture) {
           material.map = texture;
@@ -404,13 +424,9 @@ export class HoloChart3D {
           material.needsUpdate = true;
         }
       }
-      // The chart keeps the world's bearings, so the ship turns as it does.
-      if (b.kind === "ship")
-        node.body.rotation.y = Math.atan2(
-          Math.sin(b.heading ?? 0),
-          -Math.cos(b.heading ?? 0),
-        );
-      else if (b.kind !== "anchor") node.body.rotation.y = now * 0.0003;
+      if (b.kind === "ship" || b.kind === "destroyer") {
+        this.syncVessel(node, b);
+      } else if (b.kind !== "anchor") node.body.rotation.y = now * 0.0003;
       else node.body.rotation.y = now * 0.0008;
       node.top.set(x, HEIGHT[b.kind], z);
     }
@@ -446,6 +462,62 @@ export class HoloChart3D {
       this.route.geometry.computeBoundingSphere();
       this.route.computeLineDistances();
     }
+  }
+
+  /**
+   * A vessel wears a small copy of its own model (sharing its geometry and
+   * materials, so it costs next to nothing), turned exactly as the real one:
+   * the chart keeps the world's bearings, so the copy heads, pitches and
+   * banks as the vessel does.
+   */
+  private syncVessel(node: Node, b: HoloBody) {
+    const model = b.model;
+    if (model && node.source !== model) {
+      if (node.vessel) node.group.remove(node.vessel);
+      const copy = model.clone(true);
+      // The cockpit hides the real Falcon; its copy is always shown. Lights
+      // and helpers riding on the model stay with the original.
+      copy.visible = true;
+      const strays: THREE.Object3D[] = [];
+      copy.traverse((object) => {
+        object.visible = object.visible || object === copy;
+        if (
+          (object as THREE.Light).isLight ||
+          (object as THREE.Sprite).isSprite ||
+          (object as THREE.Points).isPoints
+        ) {
+          strays.push(object);
+        }
+      });
+      strays.forEach((object) => object.parent?.remove(object));
+      copy.userData.borrowed = true;
+      copy.position.set(0, 0, 0);
+      copy.quaternion.identity();
+      copy.scale.setScalar(1);
+      copy.updateMatrixWorld(true);
+      const size = new THREE.Box3()
+        .setFromObject(copy)
+        .getSize(new THREE.Vector3());
+      const longest = Math.max(size.x, size.y, size.z, 1e-6);
+      copy.scale.setScalar(
+        VESSEL_LENGTH[b.kind as "ship" | "destroyer"] / longest,
+      );
+      // Centred on its own middle, so it turns in place on its pillar.
+      copy.updateMatrixWorld(true);
+      const centre = new THREE.Box3()
+        .setFromObject(copy)
+        .getCenter(new THREE.Vector3());
+      const pivot = new THREE.Group();
+      pivot.userData.borrowed = true;
+      copy.position.sub(centre);
+      pivot.add(copy);
+      pivot.position.y = HEIGHT[b.kind];
+      node.group.add(pivot);
+      node.vessel = pivot;
+      node.source = model;
+      node.body.visible = false;
+    }
+    if (node.vessel && model) model.getWorldQuaternion(node.vessel.quaternion);
   }
 
   setView(view: ChartView, aspect: number) {
@@ -543,10 +615,17 @@ export class HoloChart3D {
   }
 
   dispose() {
-    // Geometry and materials are the chart's own; textures belong to the moons.
+    // Geometry and materials are the chart's own; textures belong to the
+    // moons, and the vessels' copies share the real models' geometry.
+    const borrowed = new Set<THREE.Object3D>();
+    this.scene.traverse((object) => {
+      if (object.userData.borrowed)
+        object.traverse((inner) => borrowed.add(inner));
+    });
     this.scene.traverse((object) => {
       const withGeometry = object as THREE.Mesh;
-      if (withGeometry.geometry) withGeometry.geometry.dispose();
+      if (withGeometry.geometry && !borrowed.has(object))
+        withGeometry.geometry.dispose();
     });
     this.nodes.clear();
     this.materials.forEach((m) => m.dispose());

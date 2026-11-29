@@ -7207,7 +7207,25 @@ export default function ResumeSpace3D({
     }
     if (spaceshipRef.current) {
       spaceshipRef.current.getWorldPosition(holoPosition);
-      bodies.push({ id: "ship", label: "Falcon", kind: "ship", ...holoPosition, heading: getShipHeading() });
+      bodies.push({
+        id: "ship",
+        label: "Falcon",
+        kind: "ship",
+        ...holoPosition,
+        heading: getShipHeading(),
+        model: spaceshipRef.current,
+      });
+    }
+    // The Star Destroyer on its patrol: tracked, not a destination.
+    if (starDestroyerRef.current) {
+      starDestroyerRef.current.getWorldPosition(holoPosition);
+      bodies.push({
+        id: "star-destroyer",
+        label: "Star Destroyer",
+        kind: "destroyer",
+        ...holoPosition,
+        model: starDestroyerRef.current,
+      });
     }
     return bodies;
   };

@@ -28,7 +28,7 @@ import {
 export interface HoloBody {
   id: string;
   label: string;
-  kind: "sun" | "planet" | "moon" | "anchor" | "ship";
+  kind: "sun" | "planet" | "moon" | "anchor" | "ship" | "destroyer";
   /** World position. */
   x: number;
   y: number;
@@ -42,6 +42,11 @@ export interface HoloBody {
   texture?: THREE.Texture;
   /** The ship's heading in the x/z plane (radians). */
   heading?: number;
+  /**
+   * A vessel's own model (the Falcon, the Star Destroyer): the chart shows a
+   * small copy of it, turned as the real one is.
+   */
+  model?: THREE.Object3D;
 }
 
 interface Props {
@@ -170,13 +175,15 @@ const CockpitHoloMap: React.FC<Props> = ({
           const color =
             body.kind === "ship"
               ? "255, 214, 120"
-              : body.kind === "sun"
-                ? "255, 190, 90"
-                : isPicked
-                  ? "255, 200, 90"
-                  : isTarget
-                    ? "120, 255, 190"
-                    : "130, 225, 255";
+              : body.kind === "destroyer"
+                ? "255, 130, 115"
+                : body.kind === "sun"
+                  ? "255, 190, 90"
+                  : isPicked
+                    ? "255, 200, 90"
+                    : isTarget
+                      ? "120, 255, 190"
+                      : "130, 225, 255";
           if (isTarget || isPicked) {
             // Brackets around the body as seen, however near it is.
             const seen = at.y - at.labelY;
@@ -215,7 +222,11 @@ const CockpitHoloMap: React.FC<Props> = ({
             ctx.shadowColor = "rgba(0, 0, 0, 0.9)";
             ctx.shadowBlur = 4;
             ctx.fillText(
-              body.kind === "ship" ? "FALCON" : body.label.toUpperCase(),
+              body.kind === "ship"
+                ? "FALCON"
+                : body.kind === "destroyer"
+                  ? "STAR DESTROYER"
+                  : body.label.toUpperCase(),
               at.x,
               at.labelY - 6,
             );
