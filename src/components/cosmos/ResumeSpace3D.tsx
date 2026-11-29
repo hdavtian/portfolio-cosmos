@@ -2244,11 +2244,17 @@ export default function ResumeSpace3D({
   const orbitMoonMeshRef = useRef<THREE.Mesh | null>(null);
   const orbitCompanySlugRef = useRef<string | null>(null);
   const labelLayerRef = useRef<HTMLElement | null>(null);
-  const enterCockpitRef = useRef<((source?: "details" | "button" | "auto") => boolean) | null>(null);
+  const enterCockpitRef = useRef<((source?: "details" | "button" | "auto" | "resume") => boolean) | null>(null);
   // Sticky: once the visitor chooses the cockpit, every trip flies from it
   // (it steps aside at destinations with their own interface) until they
   // leave it themselves.
   const cockpitPreferredRef = useRef(false);
+  // The cockpit stepped aside for the About ride: when the ride ends, back
+  // into the cockpit (not only on the next trip).
+  const cockpitAwayForAboutRef = useRef(false);
+  // Back from it: About's place (or its free camera) doesn't send the cockpit
+  // away again; the next trip ends this.
+  const cockpitBackFromAboutRef = useRef(false);
   const cockpitStageRef = useRef<CockpitStage | "gone" | null>(null);
   // Whether the cockpit can open here, and if not, why (for the button).
   const [cockpitBlockedBy, setCockpitBlockedBy] = useState<string | null>("loading");
@@ -6912,7 +6918,11 @@ export default function ResumeSpace3D({
   enterCockpitRef.current = (source = "details") => {
     // "See details" opens it at any moon; the button and the sticky
     // preference anywhere the cockpit is allowed.
-    if (source !== "details" && cockpitBlockedReason()) return false;
+    const blockedBy = cockpitBlockedReason();
+    // Back from the About ride: the ride is over, so only a real block counts
+    // (About's own place, or the camera let go there, don't).
+    const resumeAllowed = source === "resume" && (blockedBy === "About" || blockedBy === "this destination");
+    if (source !== "details" && blockedBy && !resumeAllowed) return false;
     const camera = sceneRef.current.camera;
     const ship = spaceshipRef.current;
     if (!camera || !ship || cockpitStageRef.current) return false;
@@ -7158,9 +7168,28 @@ export default function ResumeSpace3D({
       setCockpitBlockedBy((current) => (current === blocked ? current : blocked));
       const stage = cockpitStageRef.current;
       const open = stage === "approach" || stage === "inside";
-      if (open && blocked) leaveCockpitRef.current?.("handoff");
-      else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null)
+      if (navigationDistanceRef.current !== null) cockpitBackFromAboutRef.current = false;
+      const aboutLeftovers =
+        cockpitBackFromAboutRef.current &&
+        (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) === AboutJourneyPhase.IDLE &&
+        (blocked === "About" || blocked === "this destination");
+      if (open && blocked && !aboutLeftovers) {
+        // Only the ride itself (not About's place alone), so the way back can't bounce.
+        if (blocked === "About" && (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) > AboutJourneyPhase.TRANSIT)
+          cockpitAwayForAboutRef.current = true;
+        leaveCockpitRef.current?.("handoff");
+      } else if (!stage && !blocked && cockpitPreferredRef.current && navigationDistanceRef.current !== null) {
+        cockpitAwayForAboutRef.current = false;
         enterCockpitRef.current?.("auto");
+      } else if (
+        !stage &&
+        cockpitAwayForAboutRef.current &&
+        (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) === AboutJourneyPhase.IDLE
+      ) {
+        // The About ride is over: back into the cockpit, where the visitor was.
+        cockpitAwayForAboutRef.current = false;
+        if (cockpitPreferredRef.current && enterCockpitRef.current?.("resume")) cockpitBackFromAboutRef.current = true;
+      }
       if (open && isOrbiting()) hologramDroneRef.current?.setContentSuppressed(true);
       // In orbit at a moon, the names of the bodies around it (an HTML layer
       // over the 3D view) would show through the Death Star's card: hidden
@@ -17179,12 +17208,12 @@ export default function ResumeSpace3D({
       const warmRenderer = rendererRef.current;
       const warmCamera = sceneRef.current.camera;
       if (warmRenderer && warmCamera) {
-        aboutImpactFlash.warmUp(warmRenderer, warmCamera, scene);
+        aboutImpactFlash.warmUp(warmRenderer, warmCamera);
       }
     }
     aboutJourneyRef.current = new AboutJourneyController({
       onRailImpact(point: THREE.Vector3) {
-        aboutImpactFlash.trigger(point);
+        aboutImpactFlash.trigger(point, sceneRef.current.camera);
       },
       hideShip() {
         if (spaceshipRef.current) spaceshipRef.current.visible = false;
