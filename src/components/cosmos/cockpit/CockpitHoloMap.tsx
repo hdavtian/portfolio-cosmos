@@ -711,7 +711,7 @@ const CockpitHoloMap: React.FC<Props> = ({
           aria-label="Locate the Falcon"
           onClick={() => locate("ship", 0x4499ff, "Falcon")}
         >
-          ⌖ Falcon
+          ⌖ Locate Falcon
         </button>
         <button
           type="button"
@@ -720,7 +720,7 @@ const CockpitHoloMap: React.FC<Props> = ({
           aria-label="Locate the Star Destroyer"
           onClick={() => locate("star-destroyer", 0xff4422, "Star Destroyer")}
         >
-          ⌖ Destroyer
+          ⌖ Locate Destroyer
         </button>
         {destroyerPatrol && <PatrolChip patrol={destroyerPatrol} />}
       </div>
