@@ -84,6 +84,11 @@ const R = 10;
 const PIN_REFERENCE_DISTANCE = 13;
 /** Every marker stands the same height above its real place (at the fit view). */
 const LIFT = 0.6;
+/** The height axis runs this far above and below the plane (chart units). */
+const AXIS_HALF = 6;
+/** The dot lattice: this many steps out from its centre, this many layers up and down. */
+const GRID_N = 9;
+const GRID_LAYERS = 3;
 /** How long each vessel's model is drawn on the chart (chart units). */
 const VESSEL_LENGTH = { ship: 0.5, destroyer: 1.3 };
 const CYAN = 0x6edcff;
@@ -232,6 +237,142 @@ export class HoloChart3D {
     );
     this.route.visible = false;
     this.scene.add(this.route);
+
+    this.buildMarks();
+  }
+
+  // ── reference marks: a dot lattice, the height axis, rim bearings ────────
+
+  /** The dot lattice around where the view looks, its spacing chosen for the zoom. */
+  private grid: THREE.Points | null = null;
+  private gridKey = "";
+
+  private buildMarks() {
+    // The height axis through the sun, a tick every chart unit.
+    const axis: THREE.Vector3[] = [
+      new THREE.Vector3(0, -AXIS_HALF, 0),
+      new THREE.Vector3(0, AXIS_HALF, 0),
+    ];
+    for (let y = -AXIS_HALF; y <= AXIS_HALF; y += 1) {
+      if (y === 0) continue;
+      const t = y % 5 === 0 ? 0.32 : 0.16;
+      axis.push(new THREE.Vector3(-t, y, 0), new THREE.Vector3(t, y, 0));
+      axis.push(new THREE.Vector3(0, y, -t), new THREE.Vector3(0, y, t));
+    }
+    this.scene.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(axis),
+        this.material(
+          new THREE.LineBasicMaterial({
+            color: CYAN,
+            transparent: true,
+            opacity: 0.35,
+          }),
+        ),
+      ),
+    );
+    // Bearing ticks around the rim: every 15 degrees, longer every 90.
+    const rim: THREE.Vector3[] = [];
+    for (let d = 0; d < 360; d += 15) {
+      const a = THREE.MathUtils.degToRad(d);
+      const long = d % 90 === 0;
+      const inner = R * (long ? 0.95 : 0.98);
+      const outer = R * (long ? 1.07 : 1.04);
+      rim.push(
+        new THREE.Vector3(Math.sin(a) * inner, 0, -Math.cos(a) * inner),
+        new THREE.Vector3(Math.sin(a) * outer, 0, -Math.cos(a) * outer),
+      );
+    }
+    this.scene.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(rim),
+        this.material(
+          new THREE.LineBasicMaterial({
+            color: CYAN,
+            transparent: true,
+            opacity: 0.6,
+          }),
+        ),
+      ),
+    );
+  }
+
+  /**
+   * A lattice of faint dots around the view's target, in layers above and
+   * below the plane, so depth reads when the chart turns. Like a CAD grid, its
+   * spacing follows the zoom (1, 2, 5 x 10^n) and it fades toward its edges.
+   */
+  private updateGrid(target: THREE.Vector3, distance: number) {
+    const raw = distance / 7;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    const step =
+      [1, 2, 5, 10].map((m) => m * power).find((v) => v >= raw) ?? raw;
+    const cx = Math.round(target.x / step);
+    const cy = Math.round(target.y / step);
+    const cz = Math.round(target.z / step);
+    const key = `${step}:${cx}:${cy}:${cz}`;
+    if (key === this.gridKey) return;
+    this.gridKey = key;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const color = new THREE.Color(CYAN);
+    for (let i = -GRID_N; i <= GRID_N; i += 1) {
+      for (let k = -GRID_N; k <= GRID_N; k += 1) {
+        for (let j = -GRID_LAYERS; j <= GRID_LAYERS; j += 1) {
+          const fall = 1 - Math.hypot(i, k, j * 2) / (GRID_N + 1);
+          if (fall <= 0) continue;
+          positions.push((cx + i) * step, (cy + j) * step, (cz + k) * step);
+          const b = fall * fall * (j === -cy ? 0.75 : 0.45);
+          colors.push(color.r * b, color.g * b, color.b * b);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(positions, 3),
+    );
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    if (!this.grid) {
+      this.grid = new THREE.Points(
+        geometry,
+        this.material(
+          new THREE.PointsMaterial({
+            size: 2,
+            sizeAttenuation: false,
+            vertexColors: true,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        ),
+      );
+      this.scene.add(this.grid);
+    } else {
+      this.grid.geometry.dispose();
+      this.grid.geometry = geometry;
+    }
+  }
+
+  /** The rim bearings' label points (0, 90, 180, 270 degrees), for the overlay. */
+  bearingLabels(
+    width: number,
+    height: number,
+  ): Array<{ text: string; x: number; y: number }> {
+    const out: Array<{ text: string; x: number; y: number }> = [];
+    for (const d of [0, 90, 180, 270]) {
+      const a = THREE.MathUtils.degToRad(d);
+      unit
+        .set(Math.sin(a) * R * 1.13, 0, -Math.cos(a) * R * 1.13)
+        .project(this.camera);
+      if (unit.z > 1) continue;
+      out.push({
+        text: `${String(d).padStart(3, "0")}`,
+        x: (unit.x * 0.5 + 0.5) * width,
+        y: (-unit.y * 0.5 + 0.5) * height,
+      });
+    }
+    return out;
   }
 
   private material<T extends THREE.Material>(material: T): T {
@@ -502,6 +643,7 @@ export class HoloChart3D {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.layoutPins(distance);
+    this.updateGrid(target, distance);
   }
 
   /** Markers keep their size on screen: scale them, their lift and their pillars with the zoom. */

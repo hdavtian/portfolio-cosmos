@@ -162,6 +162,12 @@ const CockpitHoloMap: React.FC<Props> = ({
         const pulse = 0.55 + 0.45 * Math.sin(now / 220);
         const close = v.distance < CLOSE;
         picks.current = [];
+        // Bearings on the rim.
+        ctx.font = "600 10px Rajdhani, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(130, 225, 255, 0.55)";
+        for (const mark of chart.bearingLabels(cssW, cssH))
+          ctx.fillText(`${mark.text}°`, mark.x, mark.y + 4);
         ctx.font = "600 11px Rajdhani, 'Segoe UI', sans-serif";
         ctx.textAlign = "center";
         // Where every body is on screen this frame (for the Falcon's label).
