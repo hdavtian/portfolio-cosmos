@@ -9,6 +9,7 @@ import type { DashcamController } from "../dashcamTV";
 import { applyEngineGlow } from "../engineGlow";
 import { computeFalconFollowCameraPose } from "../falconFollowCameraPose";
 import { applyIdleCameraSway, updateIdleShipHover } from "../idleShipHover";
+import { renderHoloDisplays } from "../cockpit/holoChart3D";
 import { getCosmosPerfFlags } from "../perfConfig";
 import { PhysicsTravelAnchor } from "../PhysicsTravelAnchor";
 import { physicsWorld } from "../PhysicsWorld";
@@ -2730,6 +2731,9 @@ export const useRenderLoop = () => {
           | React.MutableRefObject<((camera: THREE.PerspectiveCamera) => void) | null>
           | undefined;
         cockpitFrame?.current?.(camera as THREE.PerspectiveCamera);
+        // HD-16: the navicomputer's 3D chart borrows this renderer for a
+        // corner of the canvas, then the frame below draws over it.
+        renderHoloDisplays(renderer, performance.now());
 
         if (loadPhaseActive) {
           renderer.render(scene, camera);

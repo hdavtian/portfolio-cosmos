@@ -61,6 +61,8 @@ export interface MoonSurfaceController {
   /** Runs the scan from pole to pole, without braking (no-op once started). */
   reveal(): void;
   readonly revealed: boolean;
+  /** The composed surface, for other views of the moon (the navicomputer's 3D chart). */
+  readonly texture: THREE.Texture;
   dispose(): void;
 }
 
@@ -324,6 +326,7 @@ export function attachMoonSurface(
   };
 
   const controller: MoonSurfaceController = {
+    texture,
     get revealed() {
       return uniforms.uReveal.value >= 1;
     },

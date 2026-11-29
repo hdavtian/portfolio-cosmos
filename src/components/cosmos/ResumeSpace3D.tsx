@@ -7182,6 +7182,8 @@ export default function ResumeSpace3D({
           parentId: "experience",
           targetId: slug,
           targetType: "moon",
+          // Its company surface, so the 3D chart shows the moon as it is.
+          texture: (data.moonSurface as { texture?: THREE.Texture } | undefined)?.texture,
         });
       } else if (planetName) {
         const navigable = ["experience", "skills", "projects", "portfolio", "about"].includes(planetName);
@@ -7205,7 +7207,7 @@ export default function ResumeSpace3D({
     }
     if (spaceshipRef.current) {
       spaceshipRef.current.getWorldPosition(holoPosition);
-      bodies.push({ id: "ship", label: "Falcon", kind: "ship", ...holoPosition });
+      bodies.push({ id: "ship", label: "Falcon", kind: "ship", ...holoPosition, heading: getShipHeading() });
     }
     return bodies;
   };
