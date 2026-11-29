@@ -3298,6 +3298,28 @@ export default function ResumeSpace3D({
   const [showOrbitSignTuningControls, setShowOrbitSignTuningControls] =
     useState(false);
   const [viewerMemoriesEnabled, setViewerMemoriesEnabled] = useState(false);
+  // HD-16: the Star Destroyer's patrol, on or off (remembered in this browser).
+  const [sdPatrolOn, setSdPatrolOn] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("cosmos.sdPatrol") === "on";
+    } catch {
+      return false;
+    }
+  });
+  const sdPatrolOnRef = useRef(sdPatrolOn);
+  useEffect(() => {
+    sdPatrolOnRef.current = sdPatrolOn;
+    try {
+      window.localStorage.setItem("cosmos.sdPatrol", sdPatrolOn ? "on" : "off");
+    } catch {
+      // Storage blocked: the switch still works for this visit.
+    }
+  }, [sdPatrolOn]);
+  const toggleSdPatrol = useCallback(() => setSdPatrolOn((on) => !on), []);
+  const describeSdPatrol = useCallback(
+    () => starDestroyerCruiserRef.current?.describe() ?? (sdPatrolOnRef.current ? "Starting patrol" : "Patrol off"),
+    [],
+  );
   const [moonMemoryControlsVisible, setMoonMemoryControlsVisible] =
     useState(false);
   const viewerMemoriesEnabledRef = useRef(false);
@@ -5212,6 +5234,8 @@ export default function ResumeSpace3D({
   const starDestroyerRef = useRef<THREE.Group | null>(null);
   const starDestroyerCruiserRef = useRef<StarDestroyerCruiser | null>(null);
   const starDestroyerMomentsRef = useRef<StarDestroyerMoments | null>(null);
+  // A moment or Skills had the Destroyer: the patrol picks up from where it's left.
+  const sdPausedRef = useRef(false);
   // SD configurator: always starts closed (open it from Console → Tools);
   // stable accessors for the panel.
   const [sdConfiguratorOpen, setSdConfiguratorOpen] = useState<boolean>(false);
@@ -13021,11 +13045,24 @@ export default function ResumeSpace3D({
       const dt = Math.min((now - last) / 1000, 0.08);
       last = now;
 
+      // With the patrol on, a scripted moment that ends lets the ship go
+      // where it is rather than parking it.
+      const moments = starDestroyerMomentsRef.current;
+      if (moments) moments.releaseOnFinish = sdPatrolOnRef.current;
+
       // While Skills mode is actively pinning the SD to its scripted patrol,
       // skip cruiser autonomy updates to avoid two systems fighting over pose.
-      if (skillsSDLockActiveRef.current) return;
       // Scripted moments own the pose while they run.
-      if (starDestroyerMomentsRef.current?.isActive()) return;
+      if (skillsSDLockActiveRef.current || moments?.isActive()) {
+        sdPausedRef.current = true;
+        return;
+      }
+      // The switch: arrive or leave.
+      const want = sdPatrolOnRef.current;
+      if (want && !cruiser.isEnabled()) cruiser.start();
+      else if (!want && cruiser.isEnabled()) cruiser.stop();
+      else if (sdPausedRef.current && cruiser.isEnabled()) cruiser.resumeHere();
+      sdPausedRef.current = false;
 
       cruiser.update(dt);
     };
@@ -19200,9 +19237,16 @@ export default function ResumeSpace3D({
         scene.traverse((obj: any) => {
           if (obj.isMesh && obj.userData?.planetName) {
             const name = obj.userData.planetName as string;
+            if (name.toLowerCase() === "sun") return;
             const mesh = obj as THREE.Mesh;
+            // Its size, so the patrol holds station a sensible distance off.
+            if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+            const worldScale = mesh.getWorldScale(new THREE.Vector3());
+            const radius = (mesh.geometry.boundingSphere?.radius ?? 30) * Math.max(worldScale.x, worldScale.y, worldScale.z);
             sdDests.push({
               name,
+              kind: obj.userData.moonId ? "moon" : "planet",
+              radius,
               getWorldPosition: () => {
                 const wp = new THREE.Vector3();
                 mesh.getWorldPosition(wp);
@@ -19211,7 +19255,30 @@ export default function ResumeSpace3D({
             });
           }
         });
+        // The other destinations, once they're built.
+        const anchorDestinations: Array<[string, React.MutableRefObject<THREE.Vector3 | null>]> = [
+          ["About", aboutMemorySquareWorldAnchorRef],
+          ["Portfolio", orbitalPortfolioWorldAnchorRef],
+          ["Career Gallery", careerGalleryWorldAnchorRef],
+        ];
+        for (const [name, anchorRef] of anchorDestinations) {
+          sdDests.push({
+            name,
+            kind: "anchor",
+            available: () => !!anchorRef.current,
+            getWorldPosition: () => (anchorRef.current ? anchorRef.current.clone() : new THREE.Vector3()),
+          });
+        }
         cruiser.setDestinations(sdDests);
+        cruiser.setHooks({
+          getFalcon: () => spaceshipRef.current,
+          isFalconTraveling: () => {
+            const phase = navigationTravelPhaseRef.current;
+            return phase === "lightspeed_engaged" || phase === "transit_cruise";
+          },
+          park: () => starDestroyerMomentsRef.current?.park(),
+          useTrueScale: () => starDestroyerMomentsRef.current?.useTrueScale(),
+        });
 
         // Create hyperspace jump cone — a scene-level mesh (not parented
         // to the SD group, since the SD has scale 0.006 which would
@@ -19309,12 +19376,12 @@ export default function ResumeSpace3D({
           return s;
         };
         (window as any).sdAutonomyOn = () => {
-          cruiser.setEnabled(true);
+          setSdPatrolOn(true);
           dlog("🔺 SD autonomy: ON");
           shipLog("SD autonomy enabled", "system");
         };
         (window as any).sdAutonomyOff = () => {
-          cruiser.setEnabled(false);
+          setSdPatrolOn(false);
           dlog("🔺 SD autonomy: OFF");
           shipLog("SD autonomy disabled", "system");
         };
@@ -22126,6 +22193,25 @@ export default function ResumeSpace3D({
               }}
             >
               {consoleVisible ? "Hide Console" : "Show Console"}
+            </button>
+          )}
+          {!isLoading && sceneReady && (
+            // HD-16: the Star Destroyer's patrol, on or off.
+            <button
+              type="button"
+              className={`cosmos-patrol-button${sdPatrolOn ? " is-on" : ""}`}
+              aria-pressed={sdPatrolOn}
+              title={
+                sdPatrolOn
+                  ? "Destroyer patrol is on: it roams the destinations and sometimes comes to watch you. Click to send it away."
+                  : "Destroyer patrol is off. Click to have the Star Destroyer roam the universe."
+              }
+              onClick={toggleSdPatrol}
+              onMouseDown={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <span className="cosmos-patrol-button__lamp" aria-hidden="true" />
+              Destroyer patrol
             </button>
           )}
           {!isLoading && sceneReady && (
@@ -26118,6 +26204,7 @@ export default function ResumeSpace3D({
             isNavigating: navigationDistance !== null,
             onNavigate: handleCockpitNavigate,
             getBodies: getHoloBodies,
+            destroyerPatrol: { on: sdPatrolOn, onToggle: toggleSdPatrol, describe: describeSdPatrol },
             targeting: (
               <CockpitTargeting
                 phase={tvPhase}

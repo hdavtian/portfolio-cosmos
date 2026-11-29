@@ -31,6 +31,12 @@ export interface NavConsoleProps {
   getBodies?: () => HoloBody[];
   /** The targeting computer's feed, if the host provides one. */
   targeting?: React.ReactNode;
+  /** The Star Destroyer's patrol switch, and what it's doing. */
+  destroyerPatrol?: {
+    on: boolean;
+    onToggle: () => void;
+    describe: () => string;
+  };
 }
 
 interface Props extends NavConsoleProps {
@@ -48,6 +54,7 @@ const CockpitNavConsole: React.FC<Props> = ({
   onNavigate,
   getBodies,
   targeting,
+  destroyerPatrol,
   picked,
   onPick,
 }) => {
@@ -115,6 +122,7 @@ const CockpitNavConsole: React.FC<Props> = ({
               currentTarget={currentTarget}
               pickedTarget={picked?.id ?? null}
               onPick={(id, type) => onPick({ id, type })}
+              destroyerPatrol={destroyerPatrol}
             />
           ) : (
             <p className="cockpit-nav__placeholder">

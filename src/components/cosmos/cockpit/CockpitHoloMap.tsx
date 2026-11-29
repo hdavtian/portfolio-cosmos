@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import CockpitChartControls, {
   type JogAxis,
   type NamedView,
@@ -60,9 +60,49 @@ interface Props {
   /** Picked on the chart, waiting for Engage. */
   pickedTarget: string | null;
   onPick: (targetId: string, targetType: "section" | "moon") => void;
+  /** The Star Destroyer's patrol switch, and what it's doing. */
+  destroyerPatrol?: {
+    on: boolean;
+    onToggle: () => void;
+    describe: () => string;
+  };
 }
 
+/** The patrol switch on the chart, with what the Destroyer is up to. */
+const PatrolChip: React.FC<{
+  patrol: NonNullable<Props["destroyerPatrol"]>;
+}> = ({ patrol }) => {
+  const [status, setStatus] = useState(() => patrol.describe());
+  const describe = patrol.describe;
+  useEffect(() => {
+    const timer = window.setInterval(() => setStatus(describe()), 500);
+    return () => window.clearInterval(timer);
+  }, [describe]);
+  return (
+    <div className={`cockpit-holomap__patrol${patrol.on ? " is-on" : ""}`}>
+      <button
+        type="button"
+        aria-pressed={patrol.on}
+        title={
+          patrol.on
+            ? "Send the Star Destroyer away"
+            : "Have the Star Destroyer patrol the universe"
+        }
+        onClick={patrol.onToggle}
+      >
+        <span className="cockpit-holomap__patrol-lamp" aria-hidden="true" />
+        Patrol {patrol.on ? "on" : "off"}
+      </button>
+      {patrol.on && (
+        <span className="cockpit-holomap__patrol-status">{status}</span>
+      )}
+    </div>
+  );
+};
+
 const FRAME_MS = 33;
+/** The sensor ping, every this often once the chart is in your hands. */
+const PING_EVERY_MS = 5000;
 const AUTO_TURN = 0.05; // radians per second
 const PICK_PX = 18;
 // True to scale, the moons sit close around their planet: zoom in far.
@@ -91,6 +131,7 @@ const CockpitHoloMap: React.FC<Props> = ({
   currentTarget,
   pickedTarget,
   onPick,
+  destroyerPatrol,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Kept in refs so the drawing reads the latest without restarting.
@@ -148,6 +189,7 @@ const CockpitHoloMap: React.FC<Props> = ({
     chartRef.current = chart;
     let lastDraw = 0;
     let lastTime = performance.now();
+    let lastPing = -Infinity;
 
     const unregister = registerHoloDisplay({
       draw(renderer, now) {
@@ -193,6 +235,12 @@ const CockpitHoloMap: React.FC<Props> = ({
             MIN_ELEVATION,
             MAX_ELEVATION,
           );
+        }
+        // Once in your hands (the idle turning stopped), a faint sensor ping
+        // every few seconds, so a chart held still still reads as live.
+        if (p.touched && now - lastPing >= PING_EVERY_MS) {
+          chart.ping(v.distance);
+          lastPing = now;
         }
         // Idle, the chart turns slowly, until it's first touched.
         if (!p.touched && !p.dragging && !p.over && v.distance > CLOSE)
@@ -668,6 +716,7 @@ const CockpitHoloMap: React.FC<Props> = ({
         >
           ⌖ Destroyer
         </button>
+        {destroyerPatrol && <PatrolChip patrol={destroyerPatrol} />}
       </div>
       <CockpitChartControls
         onJog={onJog}

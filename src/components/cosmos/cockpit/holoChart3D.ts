@@ -90,6 +90,8 @@ const PATH_PULSES = 3;
 const PATH_TRAIL = 7;
 /** One pulse's run from the Falcon to the destination (ms). */
 const PATH_RUN_MS = 1800;
+/** One sensor ping's run (ms). */
+const PING_MS = 2200;
 /** A locate beacon's run (ms), as in the universe's locateFalcon() / locateSD(). */
 const BEACON_MS = 4000;
 /** The height axis runs this far above and below the plane (chart units). */
@@ -154,6 +156,46 @@ export class HoloChart3D {
   private pathEnds: [Node, Node] | null = null;
   private now = 0;
   /** Locate beacons running: a pillar of light, rings spreading out, a throbbing core. */
+  /**
+   * The sensor ping: a faint glassy shell expanding from the Falcon, and the
+   * ring where it crosses the plane, so a chart held still still reads as live.
+   */
+  private readonly pingShell: THREE.Mesh;
+  private readonly pingRing: THREE.Mesh;
+  private pingStart = -Infinity;
+  private pingReach = 1;
+
+  /** Send a ping out from the Falcon, reaching about as far as the view shows. */
+  ping(viewDistance: number) {
+    this.pingStart = this.now;
+    this.pingReach = viewDistance * 0.9;
+  }
+
+  private updatePing() {
+    const t = (this.now - this.pingStart) / PING_MS;
+    const live = t >= 0 && t < 1;
+    this.pingShell.visible = live;
+    this.pingRing.visible = live;
+    if (!live) return;
+    const ship = this.nodes.get("ship");
+    const origin = ship ? ship.top : unit.set(0, 0, 0);
+    const eased = 1 - (1 - t) ** 2;
+    const radius = Math.max(1e-3, eased * this.pingReach);
+    const fade = (1 - t) ** 1.5;
+    this.pingShell.position.copy(origin);
+    this.pingShell.scale.setScalar(radius);
+    (this.pingShell.material as THREE.ShaderMaterial).uniforms.uOpacity.value =
+      0.45 * fade;
+    this.pingRing.position.set(origin.x, 0.003, origin.z);
+    // Where the shell meets the plane.
+    const across = Math.sqrt(
+      Math.max(0, radius * radius - origin.y * origin.y),
+    );
+    this.pingRing.visible = across > 1e-3;
+    this.pingRing.scale.setScalar(Math.max(1e-3, across));
+    (this.pingRing.material as THREE.MeshBasicMaterial).opacity = 0.35 * fade;
+  }
+
   private beacons: Array<{
     id: string;
     start: number;
@@ -397,6 +439,61 @@ export class HoloChart3D {
     this.pathPulses.frustumCulled = false;
     this.pathPulses.visible = false;
     this.scene.add(this.path, this.pathPulses);
+
+    // The sensor ping: a shell brightest at its edge (seen side-on), drawn
+    // over everything, faintly.
+    this.pingShell = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 48, 24),
+      this.material(
+        new THREE.ShaderMaterial({
+          uniforms: {
+            uOpacity: { value: 0 },
+            uColor: { value: new THREE.Color(CYAN) },
+          },
+          vertexShader: `
+            varying vec3 vNormal;
+            varying vec3 vView;
+            void main() {
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vNormal = normalize(normalMatrix * normal);
+              vView = normalize(-mv.xyz);
+              gl_Position = projectionMatrix * mv;
+            }`,
+          fragmentShader: `
+            uniform float uOpacity;
+            uniform vec3 uColor;
+            varying vec3 vNormal;
+            varying vec3 vView;
+            void main() {
+              float rim = 1.0 - abs(dot(normalize(vNormal), normalize(vView)));
+              gl_FragColor = vec4(uColor, pow(rim, 3.0) * uOpacity);
+            }`,
+          transparent: true,
+          depthWrite: false,
+          depthTest: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        }),
+      ),
+    );
+    this.pingShell.visible = false;
+    this.pingShell.frustumCulled = false;
+    this.pingRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.985, 1, 128).rotateX(-Math.PI / 2),
+      this.material(
+        new THREE.MeshBasicMaterial({
+          color: CYAN,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+        }),
+      ),
+    );
+    this.pingRing.visible = false;
+    this.pingRing.frustumCulled = false;
+    this.scene.add(this.pingShell, this.pingRing);
 
     this.buildMarks();
   }
@@ -912,6 +1009,7 @@ export class HoloChart3D {
     }
     this.shapePath();
     this.updateBeacons(k);
+    this.updatePing();
     // The course line follows the markers it joins.
     if (this.route.visible && this.routeEnds) {
       const [from, to] = this.routeEnds;
@@ -1019,7 +1117,9 @@ export class HoloChart3D {
   dispose() {
     this.beacons.forEach((beacon) => this.dropBeacon(beacon));
     this.beacons = [];
-    Object.values(this.beaconGeometry).forEach((geometry) => geometry.dispose());
+    Object.values(this.beaconGeometry).forEach((geometry) =>
+      geometry.dispose(),
+    );
     // Geometry and materials are the chart's own; textures belong to the
     // moons, and the vessels' copies share the real models' geometry.
     const borrowed = new Set<THREE.Object3D>();
