@@ -121,59 +121,57 @@ const CockpitNavConsole: React.FC<Props> = ({
               HOLOGRAPHIC CHART OFFLINE
             </p>
           )}
-        </div>
-        <aside className="cockpit-nav__side">
-          <div className="cockpit-nav__targeting">
+          {/* Floating over the chart: the targeting feed, top right. */}
+          <div className="cockpit-nav__targeting cockpit-nav__float">
             {targeting ?? (
               <p className="cockpit-nav__placeholder">TARGETING IDLE</p>
             )}
           </div>
-          <section
-            className={`cockpit-nav__dest${picked ? " is-set" : ""}`}
-            aria-label="Destination"
-          >
-            <div className="cockpit-nav__dest-label">DESTINATION</div>
-            {picked ? (
-              <>
-                <div className="cockpit-nav__dest-name">{pickedLabel}</div>
-                {distance !== null && (
-                  <div className="cockpit-nav__dest-distance">
-                    <i>DIST</i>
-                    {Math.round(distance).toLocaleString("en-US")}u
+          {/* And the destination, bottom left, while one is picked. */}
+          {picked && (
+            <section
+              className="cockpit-nav__dest is-set cockpit-nav__float"
+              aria-label="Destination"
+            >
+              <div className="cockpit-nav__dest-label">DESTINATION</div>
+              {picked ? (
+                <>
+                  <div className="cockpit-nav__dest-name">{pickedLabel}</div>
+                  {distance !== null && (
+                    <div className="cockpit-nav__dest-distance">
+                      <i>DIST</i>
+                      {Math.round(distance).toLocaleString("en-US")}u
+                    </div>
+                  )}
+                  <div className="cockpit-nav__dest-sub">
+                    {pickedParent
+                      ? `Moon of ${pickedParent.label}`
+                      : picked.type === "moon"
+                        ? "Moon"
+                        : "System destination"}
                   </div>
-                )}
-                <div className="cockpit-nav__dest-sub">
-                  {pickedParent
-                    ? `Moon of ${pickedParent.label}`
-                    : picked.type === "moon"
-                      ? "Moon"
-                      : "System destination"}
-                </div>
-                <div className="cockpit-nav__dest-actions">
-                  <button
-                    type="button"
-                    className="cockpit-nav__engage"
-                    onClick={engage}
-                    disabled={alreadyThere}
-                  >
-                    {alreadyThere ? "You are here" : "Engage"}
-                  </button>
-                  <button
-                    type="button"
-                    className="cockpit-nav__clear"
-                    onClick={() => onPick(null)}
-                  >
-                    Clear
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="cockpit-nav__dest-sub">
-                Pick a destination on the chart.
-              </div>
-            )}
-          </section>
-        </aside>
+                  <div className="cockpit-nav__dest-actions">
+                    <button
+                      type="button"
+                      className="cockpit-nav__engage"
+                      onClick={engage}
+                      disabled={alreadyThere}
+                    >
+                      {alreadyThere ? "You are here" : "Engage"}
+                    </button>
+                    <button
+                      type="button"
+                      className="cockpit-nav__clear"
+                      onClick={() => onPick(null)}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </section>
+          )}
+        </div>
       </div>
       <footer className="cockpit-nav__footer">
         <CockpitHud style={{}} variant="console" />

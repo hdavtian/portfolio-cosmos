@@ -794,19 +794,12 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 .cockpit-nav__body {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr minmax(190px, 30%);
-  gap: 1px;
-  background: rgba(90, 210, 255, 0.15);
-}
-
-.cockpit-nav__map,
-.cockpit-nav__side {
-  min-height: 0;
-  background: rgba(3, 12, 20, 0.96);
+  display: flex;
 }
 
 .cockpit-nav__map {
+  flex: 1;
+  min-height: 0;
   position: relative;
   background:
     radial-gradient(ellipse 60% 40% at 50% 60%, rgba(60, 190, 255, 0.12), transparent 70%),
@@ -820,8 +813,8 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
 
 .cockpit-holomap__zoom {
   position: absolute;
-  right: 10px;
-  top: 10px;
+  left: 24px;
+  top: 82px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -843,6 +836,232 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
       background: rgba(90, 210, 255, 0.2);
       color: #e6f9ff;
     }
+  }
+}
+
+// The chart's navigation panel, bottom right: jog bars, turn pad, named views.
+.cockpit-chartnav {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 236px;
+  padding: 6px 8px 8px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.82);
+  color: #9fe3ff;
+  font: 700 10px var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.14em;
+  user-select: none;
+}
+
+.cockpit-chartnav__head {
+  display: grid;
+  grid-template-columns: 1fr 74px 18px;
+  align-items: center;
+  margin-bottom: 4px;
+  color: rgba(159, 227, 255, 0.6);
+
+  span:nth-child(2) {
+    text-align: center;
+  }
+}
+
+.cockpit-chartnav__help-toggle {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(90, 210, 255, 0.45);
+  border-radius: 50%;
+  background: none;
+  color: #9fe3ff;
+  font: 700 11px/1 var(--font-hud, "Rajdhani", sans-serif);
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible,
+  &.is-open {
+    outline: none;
+    background: rgba(90, 210, 255, 0.2);
+    color: #e6f9ff;
+  }
+}
+
+.cockpit-chartnav__body {
+  display: grid;
+  grid-template-columns: 1fr 74px;
+  gap: 8px;
+  align-items: center;
+}
+
+.cockpit-chartnav__jogs {
+  display: grid;
+  gap: 6px;
+}
+
+.cockpit-chartnav__jog {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  --axis: #ff5a5a;
+  &.is-y {
+    --axis: #5aff8a;
+  }
+  &.is-z {
+    --axis: #5aa8ff;
+  }
+}
+
+.cockpit-chartnav__axis {
+  width: 10px;
+  color: var(--axis);
+}
+
+.cockpit-chartnav__track {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--axis) 22%, transparent), transparent),
+    rgba(255, 255, 255, 0.05);
+  cursor: ew-resize;
+  touch-action: none;
+
+  &:focus-visible {
+    outline: 1px solid var(--axis);
+  }
+}
+
+.cockpit-chartnav__center {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.cockpit-chartnav__handle {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--axis);
+  box-shadow: 0 0 6px var(--axis);
+  opacity: 0.75;
+  transition: left 0.18s ease-out;
+
+  &.is-active {
+    opacity: 1;
+    transition: none;
+  }
+}
+
+.cockpit-chartnav__pad {
+  display: grid;
+  grid-template-columns: repeat(3, 22px);
+  grid-template-rows: repeat(3, 22px);
+  gap: 2px;
+  justify-content: center;
+
+  .is-up {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .is-left {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .is-north {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .is-right {
+    grid-column: 3;
+    grid-row: 2;
+  }
+  .is-down {
+    grid-column: 2;
+    grid-row: 3;
+  }
+}
+
+.cockpit-chartnav__turn,
+.cockpit-chartnav__views button {
+  padding: 0;
+  border: 1px solid rgba(90, 210, 255, 0.4);
+  border-radius: 3px;
+  background: rgba(3, 12, 20, 0.85);
+  color: #9fe3ff;
+  font: 700 11px/1 var(--font-hud, "Rajdhani", sans-serif);
+  cursor: pointer;
+  touch-action: none;
+
+  &:hover,
+  &:focus-visible {
+    outline: none;
+    background: rgba(90, 210, 255, 0.2);
+    color: #e6f9ff;
+  }
+  &:active {
+    background: rgba(90, 210, 255, 0.35);
+  }
+}
+
+.cockpit-chartnav__views {
+  display: flex;
+  gap: 3px;
+  margin-top: 7px;
+
+  button {
+    flex: 1;
+    height: 20px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  button:last-child {
+    flex: 0 0 24px;
+    font-size: 12px;
+  }
+}
+
+// How the chart is moved around: a floating panel above the navigation panel, closed by default.
+.cockpit-chartnav__help {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: 300px;
+  padding: 10px 12px;
+  border: 1px solid rgba(90, 210, 255, 0.4);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.96);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  color: #cfefff;
+  font: 500 12px/1.45 var(--font-hud, "Rajdhani", sans-serif);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  z-index: 2;
+
+  p {
+    margin: 0 0 3px;
+    color: #9fe3ff;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    font-size: 10px;
+  }
+  ul {
+    margin: 0 0 8px;
+    padding-left: 16px;
+  }
+  ul:last-child {
+    margin-bottom: 0;
+  }
+  b {
+    color: #e6f9ff;
   }
 }
 
@@ -891,11 +1110,38 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   touch-action: none;
 }
 
-.cockpit-nav__side {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px;
+// Cards floating over the chart (the chart spans the whole screen).
+.cockpit-nav__float {
+  position: absolute;
+  z-index: 1;
+  padding: 7px 8px;
+  border: 1px solid rgba(90, 210, 255, 0.3);
+  border-radius: 4px;
+  background: rgba(3, 12, 20, 0.86);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+// The targeting feed, top right; just its label while idle.
+.cockpit-nav__targeting.cockpit-nav__float {
+  right: 10px;
+  top: 10px;
+  width: 220px;
+
+  .cockpit-targeting__idle {
+    display: none;
+  }
+  .cockpit-targeting__feed {
+    height: auto;
+    aspect-ratio: 4 / 3;
+    flex: none;
+  }
+}
+
+// The picked destination, bottom left, above the locate buttons.
+.cockpit-nav__dest.cockpit-nav__float {
+  left: 10px;
+  bottom: 42px;
+  width: 230px;
 }
 
 .cockpit-nav__targeting {

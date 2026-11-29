@@ -1,4 +1,8 @@
 import React, { useEffect, useRef } from "react";
+import CockpitChartControls, {
+  type JogAxis,
+  type NamedView,
+} from "./CockpitChartControls";
 import * as THREE from "three";
 import {
   CHART_MAX_H,
@@ -64,8 +68,21 @@ const PICK_PX = 18;
 // True to scale, the moons sit close around their planet: zoom in far.
 const MIN_DISTANCE = 0.3;
 const MAX_DISTANCE = 34;
-const MIN_ELEVATION = 0.12;
-const MAX_ELEVATION = 1.4;
+// From under the plane to straight down (Top), as a CAD viewport allows.
+const MIN_ELEVATION = -1.4;
+const MAX_ELEVATION = 1.55;
+/** Named views (Rhino's): where the camera sits around the view's target. */
+const NAMED_VIEWS: Record<NamedView, { azimuth: number; elevation: number }> = {
+  top: { azimuth: 0, elevation: 1.55 },
+  front: { azimuth: 0, elevation: 0.03 },
+  right: { azimuth: Math.PI / 2, elevation: 0.03 },
+  persp: { azimuth: 0.6, elevation: FIT_VIEW.elevation },
+};
+const GLIDE_MS = 650;
+/** Gizmo axis colors (CAD convention); the jog bars use the same. */
+const AXIS_COLORS = { x: "#ff5a5a", y: "#5aff8a", z: "#5aa8ff" };
+const gizmoAxis = new THREE.Vector3();
+const gizmoTurn = new THREE.Quaternion();
 // Zoomed in closer than this, moons get their names and the chart holds still.
 const CLOSE = 6;
 
@@ -95,18 +112,33 @@ const CockpitHoloMap: React.FC<Props> = ({
     lastX: 0,
     lastY: 0,
     hover: null as string | null,
+    /** What the current drag does: orbit (left or right button) or slide (middle, or Shift). */
+    mode: "orbit" as "orbit" | "pan",
+    button: 0,
+    /** Touched at all this visit: the idle turning stops for good. */
+    touched: false,
   });
+  // Held controls: jog bars (-1..1 per axis) and turn buttons (radians a second).
+  const jog = useRef({ x: 0, y: 0, z: 0 });
+  const turnHold = useRef({ azimuth: 0, elevation: 0 });
   const picks = useRef<
     Array<{ x: number; y: number; id: string; body: HoloBody }>
   >([]);
   const chartRef = useRef<HoloChart3D | null>(null);
-  // A glide of the view onto a located vessel, and a note when there's none to find.
-  const glide = useRef<{
-    from: THREE.Vector3;
-    to: THREE.Vector3;
-    start: number;
-  } | null>(null);
+  // A glide of the view (onto a located vessel, to a named view, to the
+  // whole system), and a note when the locate buttons find nothing.
+  type ViewPose = {
+    target: THREE.Vector3;
+    azimuth: number;
+    elevation: number;
+    distance: number;
+  };
+  const glide = useRef<{ from: ViewPose; to: ViewPose; start: number } | null>(
+    null,
+  );
   const note = useRef<{ text: string; until: number } | null>(null);
+  // The chart's frame clock (performance time of its last frame), for the handlers.
+  const clock = useRef(0);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -124,18 +156,46 @@ const CockpitHoloMap: React.FC<Props> = ({
         const cssH = canvas.clientHeight;
         if (cssW < 4 || cssH < 4) return;
         lastDraw = now;
+        clock.current = now;
         const dt = Math.min(0.1, (now - lastTime) / 1000);
         lastTime = now;
         const v = view.current;
         const p = pointer.current;
-        // Gliding onto a located vessel (eased, 700ms).
+        // A glide in progress (eased).
         const g = glide.current;
         if (g) {
-          const t = Math.min(1, (now - g.start) / 700);
-          v.target.lerpVectors(g.from, g.to, t * t * (3 - 2 * t));
+          const t = Math.min(1, (now - g.start) / GLIDE_MS);
+          const e = t * t * (3 - 2 * t);
+          v.target.lerpVectors(g.from.target, g.to.target, e);
+          v.azimuth = g.from.azimuth + (g.to.azimuth - g.from.azimuth) * e;
+          v.elevation =
+            g.from.elevation + (g.to.elevation - g.from.elevation) * e;
+          v.distance = g.from.distance + (g.to.distance - g.from.distance) * e;
           if (t >= 1) glide.current = null;
         }
-        if (!p.dragging && !p.over && v.distance > CLOSE)
+        // Jog bars: keep moving along the world's axes, faster the farther
+        // the handle is pulled, scaled to the zoom.
+        const j = jog.current;
+        if (j.x || j.y || j.z) {
+          const speed = v.distance * 0.9 * dt;
+          const curve = (a: number) => Math.sign(a) * a * a;
+          v.target.x += curve(j.x) * speed;
+          v.target.y += curve(j.y) * speed;
+          // Z's handle to the right heads to 000 degrees (the -z direction).
+          v.target.z -= curve(j.z) * speed;
+        }
+        // Held turn buttons.
+        const held = turnHold.current;
+        if (held.azimuth || held.elevation) {
+          v.azimuth += held.azimuth * dt;
+          v.elevation = THREE.MathUtils.clamp(
+            v.elevation + held.elevation * dt,
+            MIN_ELEVATION,
+            MAX_ELEVATION,
+          );
+        }
+        // Idle, the chart turns slowly, until it's first touched.
+        if (!p.touched && !p.dragging && !p.over && v.distance > CLOSE)
           v.azimuth += AUTO_TURN * dt;
 
         // Render at the screen's size, capped to the corner it borrows.
@@ -182,6 +242,50 @@ const CockpitHoloMap: React.FC<Props> = ({
         ctx.fillStyle = "rgba(130, 225, 255, 0.55)";
         for (const mark of chart.bearingLabels(cssW, cssH))
           ctx.fillText(`${mark.text}°`, mark.x, mark.y + 4);
+        // The axis gizmo, top left: the world's X, Y (height) and Z as seen.
+        gizmoTurn.copy(chart.camera.quaternion).invert();
+        const gx = 38;
+        const gy = 40;
+        const axes: Array<[keyof typeof AXIS_COLORS, number, number, number]> =
+          [
+            ["x", 1, 0, 0],
+            ["y", 0, 1, 0],
+            ["z", 0, 0, -1],
+          ];
+        const drawn = axes
+          .map(([name, x, y, z]) => {
+            gizmoAxis.set(x, y, z).applyQuaternion(gizmoTurn);
+            return {
+              name,
+              sx: gizmoAxis.x,
+              sy: -gizmoAxis.y,
+              depth: gizmoAxis.z,
+            };
+          })
+          .sort((a, b) => a.depth - b.depth);
+        ctx.lineWidth = 2;
+        ctx.font = "700 10px Rajdhani, 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(3, 12, 20, 0.6)";
+        ctx.beginPath();
+        ctx.arc(gx, gy, 30, 0, Math.PI * 2);
+        ctx.fill();
+        for (const a of drawn) {
+          ctx.strokeStyle = AXIS_COLORS[a.name];
+          ctx.globalAlpha = a.depth > 0.3 ? 0.45 : 1;
+          ctx.beginPath();
+          ctx.moveTo(gx, gy);
+          ctx.lineTo(gx + a.sx * 22, gy + a.sy * 22);
+          ctx.stroke();
+          ctx.fillStyle = AXIS_COLORS[a.name];
+          ctx.fillText(
+            a.name.toUpperCase(),
+            gx + a.sx * 28,
+            gy + a.sy * 28 + 3,
+          );
+        }
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 1;
         // A note from the locate buttons, when there was nothing to find.
         if (note.current && now < note.current.until) {
           ctx.font = "700 12px Rajdhani, 'Segoe UI', sans-serif";
@@ -351,6 +455,7 @@ const CockpitHoloMap: React.FC<Props> = ({
     if (!canvas) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      pointer.current.touched = true;
       const rect = canvas.getBoundingClientRect();
       zoomRef.current(
         event.clientX - rect.left,
@@ -369,31 +474,99 @@ const CockpitHoloMap: React.FC<Props> = ({
     if (!chart.locate(id, color)) {
       note.current = {
         text: `${name.toUpperCase()} NOT IN THE SYSTEM`,
-        until: performance.now() + 2200,
+        until: clock.current + 2200,
       };
       return;
     }
     const at = chart.bodyOf(id);
-    if (at) {
-      glide.current = {
-        from: view.current.target.clone(),
-        to: at,
-        start: performance.now(),
-      };
-      // Close enough to see it, never pulled back out.
-      view.current.distance = Math.min(view.current.distance, 8);
-    }
-    pointer.current.over = true;
+    // Onto it, close enough to see it, never pulled back out.
+    if (at)
+      glideTo({ target: at, distance: Math.min(view.current.distance, 8) });
+    pointer.current.touched = true;
+  };
+
+  /** Glide the view to a pose (only the parts given change). */
+  const glideTo = (to: Partial<ViewPose>) => {
+    const v = view.current;
+    const from: ViewPose = {
+      target: v.target.clone(),
+      azimuth: v.azimuth,
+      elevation: v.elevation,
+      distance: v.distance,
+    };
+    // The short way round.
+    let azimuth = to.azimuth ?? v.azimuth;
+    while (azimuth - v.azimuth > Math.PI) azimuth -= Math.PI * 2;
+    while (azimuth - v.azimuth < -Math.PI) azimuth += Math.PI * 2;
+    glide.current = {
+      from,
+      to: {
+        target: to.target ? to.target.clone() : v.target.clone(),
+        azimuth,
+        elevation: to.elevation ?? v.elevation,
+        distance: to.distance ?? v.distance,
+      },
+      start: clock.current,
+    };
+    pointer.current.touched = true;
+  };
+
+  // The navigation panel's handlers.
+  const onJog = (axis: JogAxis, value: number) => {
+    jog.current[axis] = value;
+    pointer.current.touched = true;
+    if (value) glide.current = null;
+  };
+  const onNudge = (azimuth: number, elevation: number) => {
+    const v = view.current;
+    glideTo({
+      azimuth: v.azimuth + azimuth,
+      elevation: THREE.MathUtils.clamp(
+        v.elevation + elevation,
+        MIN_ELEVATION,
+        MAX_ELEVATION,
+      ),
+    });
+  };
+  const onTurnHold = (azimuth: number, elevation: number) => {
+    turnHold.current = { azimuth, elevation };
+    pointer.current.touched = true;
+  };
+  const onView = (name: NamedView) => glideTo(NAMED_VIEWS[name]);
+  const onFit = () =>
+    glideTo({
+      target: new THREE.Vector3(),
+      distance: FIT_VIEW.distance,
+      elevation: FIT_VIEW.elevation,
+    });
+  /** Slide the view by a drag of (dx, dy) screen pixels, in the screen's plane. */
+  const pan = (dx: number, dy: number) => {
+    const canvas = canvasRef.current;
+    const chart = chartRef.current;
+    if (!canvas || !chart) return;
+    const v = view.current;
+    const perPixel =
+      (2 *
+        v.distance *
+        Math.tan(THREE.MathUtils.degToRad(chart.camera.fov / 2))) /
+      canvas.clientHeight;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(
+      chart.camera.quaternion,
+    );
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(
+      chart.camera.quaternion,
+    );
+    v.target
+      .addScaledVector(right, -dx * perPixel)
+      .addScaledVector(up, dy * perPixel);
   };
 
   const zoomButton = (factor: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    pointer.current.touched = true;
     if (factor === 0) {
-      const v = view.current;
-      v.distance = FIT_VIEW.distance;
-      v.elevation = FIT_VIEW.elevation;
-      v.target.set(0, 0, 0);
+      onFit();
       return;
     }
     zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, factor);
@@ -409,9 +582,19 @@ const CockpitHoloMap: React.FC<Props> = ({
       <canvas
         ref={canvasRef}
         className="cockpit-holomap"
+        onContextMenu={(event) => event.preventDefault()}
+        onMouseDown={(event) => {
+          // No autoscroll on the middle button: it slides the view here.
+          if (event.button === 1) event.preventDefault();
+        }}
         onPointerDown={(event) => {
           const p = pointer.current;
           p.dragging = true;
+          p.touched = true;
+          glide.current = null;
+          p.button = event.button;
+          // Middle button, or Shift with any button, slides; left or right orbits.
+          p.mode = event.button === 1 || event.shiftKey ? "pan" : "orbit";
           p.downX = p.lastX = event.clientX;
           p.downY = p.lastY = event.clientY;
           (event.target as HTMLCanvasElement).setPointerCapture(
@@ -425,12 +608,16 @@ const CockpitHoloMap: React.FC<Props> = ({
           p.over = true;
           if (p.dragging) {
             const v = view.current;
-            v.azimuth -= (event.clientX - p.lastX) * 0.008;
-            v.elevation = THREE.MathUtils.clamp(
-              v.elevation + (event.clientY - p.lastY) * 0.006,
-              MIN_ELEVATION,
-              MAX_ELEVATION,
-            );
+            if (p.mode === "pan") {
+              pan(event.clientX - p.lastX, event.clientY - p.lastY);
+            } else {
+              v.azimuth -= (event.clientX - p.lastX) * 0.008;
+              v.elevation = THREE.MathUtils.clamp(
+                v.elevation + (event.clientY - p.lastY) * 0.006,
+                MIN_ELEVATION,
+                MAX_ELEVATION,
+              );
+            }
             p.lastX = event.clientX;
             p.lastY = event.clientY;
           } else {
@@ -447,7 +634,8 @@ const CockpitHoloMap: React.FC<Props> = ({
           const moved =
             Math.hypot(event.clientX - p.downX, event.clientY - p.downY) > 4;
           p.dragging = false;
-          if (moved) return;
+          // Only a left click that stayed put picks a body.
+          if (moved || p.button !== 0) return;
           const { x, y } = local(event);
           const body = nearestPick(x, y)?.body;
           if (body?.targetId && body.targetType)
@@ -481,6 +669,14 @@ const CockpitHoloMap: React.FC<Props> = ({
           ⌖ Destroyer
         </button>
       </div>
+      <CockpitChartControls
+        onJog={onJog}
+        onNudge={onNudge}
+        onTurnHold={onTurnHold}
+        onFaceNorth={() => glideTo({ azimuth: 0 })}
+        onView={onView}
+        onFit={onFit}
+      />
       <div className="cockpit-holomap__zoom">
         <button
           type="button"
