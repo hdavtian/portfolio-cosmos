@@ -26323,6 +26323,7 @@ export default function ResumeSpace3D({
           getHoloBodies={getHoloBodies}
           getShipHeading={getShipHeading}
           viewer={cockpitViewer}
+          travelPhase={navigationTravelPhase}
           // HD-16: the navicomputer on the right wall.
           navConsole={{
             targets: navigationTargets,

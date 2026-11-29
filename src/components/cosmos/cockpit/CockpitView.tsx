@@ -38,7 +38,26 @@ type Program = "portfolio" | "narrative" | "tech";
 // The screen's glitches between programs: the details view's own effects.
 type Glitch = "static" | "bars" | "rgb" | "matrix";
 
-const PANORAMA = "/textures/cockpit/falcon-panorama-v2.webp";
+const PANORAMA = "/textures/cockpit/falcon-plate.webp";
+
+// The console and the seats stand in front of the walls, as their own
+// layers (panorama pixels), so they can move against them: when the ship
+// surges, the pilot's head is pushed back and the near things shrink toward
+// the middle of the view a little more than the far ones; when it brakes,
+// they grow. The walls and windshield don't move.
+type Depth = "console" | "chairs";
+const LAYERS: Array<{ depth: Depth; src: string; rect: Rect; alt: string }> = [
+  { depth: "console", src: "/textures/cockpit/falcon-console.webp", rect: { x: 856, y: 408, w: 458, h: 242 }, alt: "" },
+  { depth: "chairs", src: "/textures/cockpit/falcon-chairs.webp", rect: { x: 702, y: 431, w: 771, h: 289 }, alt: "" },
+];
+// Where everything recedes toward: the middle of the windshield.
+const VANISH = { x: 1086, y: 300 };
+// How far the head moves for each stage of a trip (+ back, - forward).
+const HEAD_PUSH: Record<string, number> = {
+  transit_cruise: 0.35,
+  lightspeed_engaged: 1,
+  arrival_approach: -0.45,
+};
 // The panorama's own size; everything on it is placed in these pixels.
 const PANO_W = 2172;
 const PANO_H = 724;
@@ -110,11 +129,14 @@ const SPOTS: Array<{ id: string; view: View; rect: Rect; label: string; hint: st
 const HUD_ON_GLASS: Rect = { x: 880, y: 292, w: 412, h: 96 };
 
 // Indicator lights that pulse on the panorama (fractions of its size).
+// On the console (its layer's pixels).
+const CONSOLE_LIGHTS = [
+  { x: 100, y: 41, color: "#33ff88", delay: 0.5 },
+  { x: 360, y: 37, color: "#33ff88", delay: 1.6 },
+];
 const LIGHTS = [
   { x: 0.054, y: 0.19, color: "#ff5533", delay: 0 },
   { x: 0.205, y: 0.6, color: "#5aa0ff", delay: 1.1 },
-  { x: 0.44, y: 0.62, color: "#33ff88", delay: 0.5 },
-  { x: 0.56, y: 0.615, color: "#33ff88", delay: 1.6 },
   { x: 0.946, y: 0.397, color: "#ff4433", delay: 0.8 },
   { x: 0.772, y: 0.667, color: "#5aa0ff", delay: 2.1 },
   { x: 0.7, y: 0.31, color: "#ffaa33", delay: 1.3 },
@@ -184,6 +206,8 @@ interface Props {
   /** The moon's details for the ship's computer; null away from a moon. */
   content: OverlayContent | null;
   stage: CockpitStage;
+  /** Where the trip is, so the pilot is pushed back on the surge and forward on braking. */
+  travelPhase?: string;
   /** After leaving: the curtain lifts on the orbit view, then this unmounts. */
   gone?: boolean;
   onLeave: () => void;
@@ -209,6 +233,7 @@ const CockpitView: React.FC<Props> = ({
   getHoloBodies,
   getShipHeading,
   viewer,
+  travelPhase,
 }) => {
   const [view, setView] = useState<View>("front");
   const [moving, setMoving] = useState(false);
@@ -522,6 +547,7 @@ const CockpitView: React.FC<Props> = ({
       aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
       onPointerLeave={() => setNear(null)}
+      style={{ "--push": HEAD_PUSH[travelPhase ?? ""] ?? 0 } as React.CSSProperties}
     >
       <div className="cockpit-drift">
         <div
@@ -540,6 +566,32 @@ const CockpitView: React.FC<Props> = ({
               className="cockpit-light"
               style={{ left: `${light.x * 100}%`, top: `${light.y * 100}%`, color: light.color, animationDelay: `${light.delay}s` }}
             />
+          ))}
+          {/* The console and the seats, in front of the walls. */}
+          {LAYERS.map((layer) => (
+            <div
+              key={layer.depth}
+              className={`cockpit-layer cockpit-layer--${layer.depth}`}
+              style={{
+                left: layer.rect.x,
+                top: layer.rect.y,
+                width: layer.rect.w,
+                height: layer.rect.h,
+                transformOrigin: `${VANISH.x - layer.rect.x}px ${VANISH.y - layer.rect.y}px`,
+              }}
+            >
+              {/* The console's backlight: a slow green swell behind it, every few seconds. */}
+              {layer.depth === "console" && <span className="cockpit-backlight" aria-hidden="true" />}
+              <img src={layer.src} alt={layer.alt} draggable={false} />
+              {layer.depth === "console" &&
+                CONSOLE_LIGHTS.map((light, i) => (
+                  <i
+                    key={i}
+                    className="cockpit-light"
+                    style={{ left: light.x, top: light.y, color: light.color, animationDelay: `${light.delay}s` }}
+                  />
+                ))}
+            </div>
           ))}
           {/* Live screens on the painted monitors, seen from across the cockpit. */}
           {showLeftScreens && (
