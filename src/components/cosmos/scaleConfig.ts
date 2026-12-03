@@ -72,7 +72,7 @@ export const SCROLLING_MOON_RADIUS = 5 * SCALE.moon;
 // Gap of 250 gives visual breathing room (≈2× planet radius from surface).
 export const SCROLLING_MOON_ORBIT = PROJECTS_RADIUS + SCROLLING_MOON_RADIUS + 250;  // 126+30+250 = 406
 export const EXP_MOON_ORBIT_BASE = EXPERIENCE_RADIUS + EXP_MOON_RADIUS + 250;       // 105+30+250 = 385
-export const EXP_MOON_ORBIT_STEP = 120;                                              // spacing between moons
+export const EXP_MOON_ORBIT_STEP = 160;                                              // spacing between moons (HD-18: was 120)
 export const SKILL_MOON_ORBIT_BASE = SKILLS_RADIUS + SKILL_MOON_RADIUS + 250;       // 140+36+250 = 426
 export const SKILL_MOON_ORBIT_STEP = 120;                                            // spacing between moons
 

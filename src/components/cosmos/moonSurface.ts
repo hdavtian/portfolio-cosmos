@@ -30,6 +30,11 @@ const SCAN_FROM_MS = 800;
 const SCAN_MS = 3500;
 const RESUME_FROM_MS = SCAN_FROM_MS + SCAN_MS + 300;
 const RESUME_MS = 1200;
+// HD-18: the brake waits until the ship has cruised this long toward the moon
+// (so a short hop still reads as travel, then the crawl), and until the moon
+// is within this angle of the middle of the view.
+const MIN_CRUISE_MS = 1000;
+const FACING_WITHIN_DEG = 15;
 // A scan that runs without the approach (arriving some other way).
 const QUICK_SCAN_MS = 3000;
 // How much the screens are dimmed, and how strongly the planet's relief is
@@ -52,6 +57,8 @@ export interface MoonSurfaceOptions {
   isMainCamera(camera: THREE.Camera): boolean;
   /** Whether the ship is flying to this moon; moons passed on the way don't reveal. */
   isTarget(): boolean;
+  /** HD-18: whether the trip is past its turn and targeting (cruising or arriving). */
+  isUnderWay?(): boolean;
   /** Scales the autopilot's speed, 0..1, for the brake and the pick-up. */
   setApproachSpeed?(scale: number): void;
   maxAnisotropy?: number;
@@ -341,16 +348,38 @@ export function attachMoonSurface(
   };
 
   // Start the approach sequence once the moon, seen by the visitor's view
-  // while flying to it, is tall enough on screen.
+  // while flying to it, is tall enough on screen; and (HD-18) only once the
+  // ship is under way toward it, has cruised a moment, and the moon is ahead.
+  // Without those, a neighboring moon (already "tall enough" when the course
+  // is set) started its scan while the ship was still turning, off screen.
   const previousOnBeforeRender = mesh.onBeforeRender;
   const center = new THREE.Vector3();
   const scale = new THREE.Vector3();
+  const toMoon = new THREE.Vector3();
+  const viewAhead = new THREE.Vector3();
+  const facingCos = Math.cos(THREE.MathUtils.degToRad(FACING_WITHIN_DEG));
+  let underWaySince: number | null = null;
   mesh.onBeforeRender = function (renderer, scene, camera, geometry, mat, group) {
     previousOnBeforeRender.call(this, renderer, scene, camera, geometry, mat, group);
     if (started || !(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return;
-    if (!options.isMainCamera(camera) || !options.isTarget()) return;
+    if (!options.isMainCamera(camera) || !options.isTarget()) {
+      if (options.isMainCamera(camera)) underWaySince = null;
+      return;
+    }
+    // Under way: past the turn and the targeting, cruising (or arriving).
+    const now = performance.now();
+    if (options.isUnderWay && !options.isUnderWay()) {
+      underWaySince = null;
+      return;
+    }
+    underWaySince ??= now;
+    if (now - underWaySince < MIN_CRUISE_MS) return;
     if (!geometry.boundingSphere) geometry.computeBoundingSphere();
     mesh.getWorldPosition(center);
+    // Ahead: near the middle of the view, not at its edge.
+    camera.getWorldDirection(viewAhead);
+    toMoon.subVectors(center, camera.position).normalize();
+    if (toMoon.dot(viewAhead) < facingCos) return;
     mesh.getWorldScale(scale);
     const radius = (geometry.boundingSphere?.radius ?? 1) * scale.x;
     const distance = Math.max(radius * 1.001, center.distanceTo(camera.position));

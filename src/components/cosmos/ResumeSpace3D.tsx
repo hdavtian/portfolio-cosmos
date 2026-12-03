@@ -17519,6 +17519,12 @@ export default function ResumeSpace3D({
             isTarget: () =>
               currentNavigationTargetRef.current === job.slug ||
               currentNavigationTargetRef.current === moonMesh.userData.moonId,
+            // HD-18: the reveal waits until the trip is under way (after the
+            // turn and the targeting), so neighbors don't scan off screen.
+            isUnderWay: () => {
+              const phase = navigationTravelPhaseRef.current;
+              return phase === "transit_cruise" || phase === "lightspeed_engaged" || phase === "arrival_approach";
+            },
             setApproachSpeed: (scale) => navigationSystemRef.current?.setSpeedScale(scale),
             maxAnisotropy: rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8,
           });
