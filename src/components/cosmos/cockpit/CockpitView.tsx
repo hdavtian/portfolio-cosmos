@@ -195,6 +195,9 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 const EDGE_ZONE = 0.14;
 const PAN_MS = 1250;
 const ZOOM_MS = 1100;
+// How long past a move's set time the painting may still be moving before
+// the move counts as over anyway.
+const SETTLE_BACKSTOP_MS = 700;
 // HD-19: a shortcut's walk pauses this long at each stop on the way.
 const WALK_PAUSE_MS = 400;
 const SKIP_TRANSITIONS_KEY = "cockpit.skipTransitions";
@@ -329,6 +332,7 @@ const CockpitView: React.FC<Props> = ({
   );
   const [latticeLock, setLatticeLock] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const panoRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
 
   const later = useCallback((ms: number, fn: () => void) => {
@@ -406,16 +410,31 @@ const CockpitView: React.FC<Props> = ({
   }, []);
 
   /** Moves the camera over the panorama, then settles. */
+  // HD-19: a move is over when the painting has stopped (its transform's
+  // transition ends), not when a timer says so: on a busy page the transition
+  // starts late, and a screen's live layer cut in ~350 ms before the painting
+  // was in place. The timer stays as a backstop (no transition to end when the
+  // painting has nowhere to go).
   const go = useCallback(
     (next: View, ms: number, then?: () => void) => {
       setMoving(true);
       setMoveMs(ms);
       setNear(null);
       setView(next);
-      later(ms, () => {
+      const pano = panoRef.current;
+      let settled = false;
+      const onEnd = (event: TransitionEvent) => {
+        if (event.target === pano && event.propertyName === "transform") settle();
+      };
+      const settle = () => {
+        if (settled) return;
+        settled = true;
+        pano?.removeEventListener("transitionend", onEnd);
         setMoving(false);
         then?.();
-      });
+      };
+      pano?.addEventListener("transitionend", onEnd);
+      later(ms + SETTLE_BACKSTOP_MS, settle);
     },
     [later],
   );
@@ -783,7 +802,9 @@ const CockpitView: React.FC<Props> = ({
   const programLayout = zoomedSize(MONITOR_SCREEN, "monitor");
   const navLayout = zoomedSize(NAV_MONITOR_SCREEN, "navmonitor");
   const logLayout = zoomedSize(CONSOLE_SCREEN, "console");
-  const showNavScreen = view === "right" || (view === "navmonitor" && moving);
+  // HD-19: not while zooming in (the painted screen carries the zoom; the
+  // navicomputer fades in once it has landed).
+  const showNavScreen = view === "right";
   const shownProgram: Program | null = content ? (program ?? lastProgram ?? programs[0] ?? null) : null;
   /** A program as seen from across the cockpit: the real thing, for looking at only. */
   const programBody = (which: Program | null) => {
@@ -840,6 +861,7 @@ const CockpitView: React.FC<Props> = ({
     >
       <div className="cockpit-drift">
         <div
+          ref={panoRef}
           className="cockpit-pano"
           style={{
             width: PANO_W,

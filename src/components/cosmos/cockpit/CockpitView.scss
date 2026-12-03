@@ -812,6 +812,23 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   color: #bfefff;
 }
 
+// HD-19: zoomed in, it fades in once the screen has landed (it only mounts then).
+.cockpit--at-navmonitor .cockpit-nav--active {
+  animation: cockpit-nav-in 0.28s ease-out both;
+}
+
+@keyframes cockpit-nav-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit--at-navmonitor .cockpit-nav--active {
+    animation: none;
+  }
+}
+
 .cockpit-nav__header {
   display: flex;
   align-items: center;
