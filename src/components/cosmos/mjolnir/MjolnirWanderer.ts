@@ -331,6 +331,11 @@ export class MjolnirWanderer {
     }
   }
 
+  /** HD-17: it has reached the Falcon and is circling it. */
+  get isWithFalcon(): boolean {
+    return this.state === "visit";
+  }
+
   /** True while it's away (the About ride has it). */
   get isAway(): boolean {
     return this.state === "gone" || this.leaving;

@@ -27,6 +27,8 @@ const FLIGHT_EVENTS: Array<[RegExp, CockpitLogEntry["kind"]]> = [
   [/^Departing orbit/, "orbit"],
   [/^Orbit hold/, "orbit"],
   [/^Systems online/, "system"],
+  // HD-17: the status line's "approaching / has arrived" (from the ship's tools).
+  [/^(Star Destroyer|Mjolnir) (approaching|has arrived)$/, "contact"],
 ];
 
 /** Within this (world units) a vessel is a contact; it's lost past the second. */

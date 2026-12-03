@@ -63,6 +63,25 @@ export type FlyoverAnchor = {
 export type FlyoverInfo = {
   hullLength: number;
   spec: FlyoverSpec;
+  /**
+   * HD-17: how far (degrees) the path was turned to keep clear of a planet,
+   * moon or the sun; 0 when the usual path was already clear.
+   */
+  reroutedDeg: number;
+  /** HD-17: how far (world units) the whole path was moved out from that body. */
+  liftedBy: number;
+  /** What it would have hit, when it was turned. */
+  avoided: string | null;
+};
+
+/**
+ * HD-17: something the Destroyer must not fly through (a planet, a moon, the
+ * sun). Its position is read live: bodies orbit while it flies.
+ */
+export type FlyoverObstacle = {
+  name: string;
+  object: THREE.Object3D;
+  radius: number;
 };
 
 /** Far below the universe and past the camera's far plane. */
@@ -104,6 +123,10 @@ const DEFAULT_FLYOVER_SPEC: FlyoverSpec = {
  */
 const FLYOVER_SCREEN_WIDTHS = 9;
 const FLYOVER_MIN_BELLY_GAP = 0.3;
+/** HD-17: the hull keeps this much space (plus half its length) above any body's surface. */
+const FLYOVER_BODY_MARGIN = 3;
+/** HD-17: how far (world units) the whole path may be moved out from a body, tried in order. */
+const FLYOVER_LIFT_STEPS = [0, 4, 8, 12, 16, 24, 32, 48, 64];
 const FLYOVER_OVERHEAD_SECONDS = 26;
 const FLYOVER_EXIT_SECONDS = 16;
 /** Start with the nose just past the top edge of the view. */
@@ -174,15 +197,58 @@ export const flyoverDistanceAt = (spec: FlyoverSpec, t: number): number => {
   return speed * (crawl + tb) + accel * tb * tb * tb;
 };
 
-/** Camera frame a spec is relative to (flattened forward, horizontal right, world up). */
+/**
+ * Camera frame a spec is relative to: flattened forward, horizontal right,
+ * and the camera's own up.
+ *
+ * HD-17: "up" is the camera's up, not world up. In moon orbit (and in the
+ * cockpit there) the camera's up points away from the moon and the Falcon is
+ * level in that frame; a path built on world up came out rolled next to the
+ * Falcon and could dive into the moon. Everywhere else the camera's up is
+ * world up, so the intro fly-over is unchanged.
+ */
 export const captureFlyoverAnchor = (camera: THREE.Camera): FlyoverAnchor => {
   const origin = camera.getWorldPosition(new THREE.Vector3());
+  const up = camera.up.clone();
+  if (up.lengthSq() < 1e-6) up.copy(WORLD_UP);
+  up.normalize();
   const forward = camera.getWorldDirection(new THREE.Vector3());
-  forward.y *= 0.3;
+  // Keep only a little of the forward's lean along up (as before with world y).
+  const lean = forward.dot(up);
+  forward.addScaledVector(up, -lean * 0.7);
   if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
   forward.normalize();
-  const right = new THREE.Vector3().crossVectors(forward, WORLD_UP).normalize();
-  return { origin, forward, right, up: WORLD_UP.clone() };
+  const right = new THREE.Vector3().crossVectors(forward, up).normalize();
+  return { origin, forward, right, up };
+};
+
+/**
+ * HD-17: the same anchor turned about its up (yaw) and then about its right
+ * (pitch), so the whole path swings around the camera.
+ */
+const turnAnchor = (anchor: FlyoverAnchor, yawDeg: number, pitchDeg: number): FlyoverAnchor => {
+  const yaw = THREE.MathUtils.degToRad(yawDeg);
+  const pitch = THREE.MathUtils.degToRad(pitchDeg);
+  const forward = anchor.forward.clone().applyAxisAngle(anchor.up, yaw);
+  const right = anchor.right.clone().applyAxisAngle(anchor.up, yaw);
+  forward.applyAxisAngle(right, pitch).normalize();
+  const up = anchor.up.clone().applyAxisAngle(right, pitch).normalize();
+  return { origin: anchor.origin.clone(), forward, right, up };
+};
+
+/** Time (s) at which a spec has covered a distance along its line. */
+export const flyoverTimeAt = (spec: FlyoverSpec, distance: number): number => {
+  const total = flyoverDuration(spec);
+  if (distance <= 0) return 0;
+  if (distance >= flyoverDistanceAt(spec, total)) return total;
+  let lo = 0;
+  let hi = total;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (flyoverDistanceAt(spec, mid) < distance) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 };
 
 /** World-space start point (hull center at t = 0). */
@@ -223,6 +289,13 @@ export class StarDestroyerMoments {
   // Running fly-over.
   private flyAnchor: FlyoverAnchor | null = null;
   private flySpec: FlyoverSpec | null = null;
+  /** HD-17: when the hull is closest to where the camera was (s into the fly-over). */
+  private flyClosestTime = 0;
+  /** HD-17: planets, moons and the sun to keep clear of. */
+  private obstacleSource: (() => FlyoverObstacle[]) | null = null;
+  private flyObstacles: FlyoverObstacle[] = [];
+  private readonly obstaclePosition = new THREE.Vector3();
+  private readonly obstacleOffset = new THREE.Vector3();
 
   private escortAlong = 0;
 
@@ -366,6 +439,7 @@ export class StarDestroyerMoments {
     this.phaseTime = 0;
     this.flyAnchor = null;
     this.flySpec = null;
+    this.flyObstacles = [];
     this.setLook(0, false);
   }
 
@@ -379,6 +453,7 @@ export class StarDestroyerMoments {
     this.phaseTime = 0;
     this.flyAnchor = null;
     this.flySpec = null;
+    this.flyObstacles = [];
     this.sd.position.copy(PARK_POSITION);
     this.sd.scale.setScalar(this.baseScale);
     this.setLook(0, false);
@@ -469,16 +544,153 @@ export class StarDestroyerMoments {
     };
   }
 
+  /** HD-17: where the planets, moons and the sun are, for the fly-over to keep clear of. */
+  setObstacleSource(source: (() => FlyoverObstacle[]) | null): void {
+    this.obstacleSource = source;
+  }
+
   /** Run a fly-over (the default for this camera unless a spec is given). */
   startFlyover(camera: THREE.Camera, spec?: FlyoverSpec): FlyoverInfo {
     const resolved = spec ?? this.getDefaultFlyoverSpec(camera);
-    this.flyAnchor = captureFlyoverAnchor(camera);
     this.flySpec = { ...resolved };
+    this.flyObstacles = this.obstacleSource?.() ?? [];
+    const cameraAnchor = captureFlyoverAnchor(camera);
+    const route = this.clearAnchor(cameraAnchor, this.flySpec);
+    this.flyAnchor = route.anchor;
+    this.flyClosestTime = this.closestTime(this.flyAnchor, this.flySpec, cameraAnchor.origin);
     this.phase = "flyover";
     this.phaseTime = 0;
     this.sd.scale.setScalar(this.trueScale());
     this.poseOnFlyover(this.flyAnchor, this.flySpec, 0);
-    return { hullLength: this.getHullLength(), spec: this.flySpec };
+    this.keepClearOfBodies();
+    return {
+      hullLength: this.getHullLength(),
+      spec: this.flySpec,
+      reroutedDeg: route.turnedDeg,
+      liftedBy: route.liftedBy,
+      avoided: route.avoided,
+    };
+  }
+
+  /**
+   * HD-17: the fly-over is under way and the hull has reached the point
+   * closest to where the camera was ("it has arrived").
+   */
+  isFlyoverArrived(): boolean {
+    return this.phase === "flyover" && this.phaseTime >= this.flyClosestTime;
+  }
+
+  /** HD-17: a fly-over is under way. */
+  isFlyingOver(): boolean {
+    return this.phase === "flyover";
+  }
+
+  /** Gap the hull keeps from a body's surface: half its length plus a little. */
+  private bodyPadding(): number {
+    return this.getHullLength() * 0.5 + FLYOVER_BODY_MARGIN;
+  }
+
+  /**
+   * HD-17: the closest any body comes to the path, less its radius and the
+   * padding (negative: the ship would go through it), and which body.
+   */
+  private pathClearance(anchor: FlyoverAnchor, spec: FlyoverSpec): { clearance: number; name: string | null } {
+    const start = flyoverStartPoint(anchor, spec, new THREE.Vector3());
+    const direction = flyoverDirection(anchor, spec, new THREE.Vector3());
+    const length = Math.max(0, spec.lineLength);
+    const padding = this.bodyPadding();
+    let clearance = Infinity;
+    let name: string | null = null;
+    for (const body of this.flyObstacles) {
+      body.object.getWorldPosition(this.obstaclePosition);
+      this.obstacleOffset.subVectors(this.obstaclePosition, start);
+      const along = THREE.MathUtils.clamp(this.obstacleOffset.dot(direction), 0, length);
+      const gap = this.obstacleOffset.addScaledVector(direction, -along).length() - body.radius - padding;
+      if (gap < clearance) {
+        clearance = gap;
+        name = body.name;
+      }
+    }
+    return { clearance, name };
+  }
+
+  /**
+   * HD-17: the usual path if it's clear of every body; otherwise the path
+   * swung round the camera by the smallest turn that is clear. Close to a
+   * body (the Falcon orbits a moon only a few units up) no turn is enough,
+   * because the path starts beside the camera: then the whole path is also
+   * moved out, away from the body it would hit, a step at a time. If nothing
+   * is clear, the one that stays farthest out. A body that moves into the
+   * path later is handled frame by frame (keepClearOfBodies).
+   */
+  private clearAnchor(
+    anchor: FlyoverAnchor,
+    spec: FlyoverSpec,
+  ): { anchor: FlyoverAnchor; turnedDeg: number; liftedBy: number; avoided: string | null } {
+    const usual = this.pathClearance(anchor, spec);
+    if (usual.clearance >= 0 || this.flyObstacles.length === 0) {
+      return { anchor, turnedDeg: 0, liftedBy: 0, avoided: null };
+    }
+    // Out, away from what it would hit.
+    const away = new THREE.Vector3();
+    const blocker = this.flyObstacles.find((body) => body.name === usual.name);
+    if (blocker) away.subVectors(anchor.origin, blocker.object.getWorldPosition(this.obstaclePosition));
+    if (away.lengthSq() < 1e-6) away.copy(anchor.up);
+    away.normalize();
+
+    const turns: Array<{ yaw: number; pitch: number; cost: number }> = [];
+    for (let yaw = -165; yaw <= 180; yaw += 15) {
+      for (const pitch of [0, 10, -10, 20, -20]) {
+        turns.push({ yaw, pitch, cost: Math.abs(yaw) + Math.abs(pitch) * 1.5 });
+      }
+    }
+    turns.sort((a, b) => a.cost - b.cost);
+    let best: { anchor: FlyoverAnchor; clearance: number; turned: number; lift: number } | null = null;
+    for (const lift of FLYOVER_LIFT_STEPS) {
+      for (const turn of turns) {
+        if (lift === 0 && turn.yaw === 0 && turn.pitch === 0) continue;
+        const moved = turnAnchor(anchor, turn.yaw, turn.pitch);
+        moved.origin.addScaledVector(away, lift);
+        const { clearance } = this.pathClearance(moved, spec);
+        const turnedDeg = Math.hypot(turn.yaw, turn.pitch);
+        if (clearance >= 0) return { anchor: moved, turnedDeg, liftedBy: lift, avoided: usual.name };
+        if (!best || clearance > best.clearance) best = { anchor: moved, clearance, turned: turnedDeg, lift };
+      }
+    }
+    return best
+      ? { anchor: best.anchor, turnedDeg: best.turned, liftedBy: best.lift, avoided: usual.name }
+      : { anchor, turnedDeg: 0, liftedBy: 0, avoided: usual.name };
+  }
+
+  /** Seconds into a fly-over when the hull is closest to a point (where the camera was). */
+  private closestTime(anchor: FlyoverAnchor, spec: FlyoverSpec, point: THREE.Vector3): number {
+    const start = flyoverStartPoint(anchor, spec, new THREE.Vector3());
+    const direction = flyoverDirection(anchor, spec, new THREE.Vector3());
+    const along = THREE.MathUtils.clamp(
+      new THREE.Vector3().subVectors(point, start).dot(direction),
+      0,
+      Math.max(0, spec.lineLength),
+    );
+    return flyoverTimeAt(spec, along);
+  }
+
+  /**
+   * HD-17 backstop: bodies keep moving along their orbits during the
+   * fly-over, so each frame the hull is pushed out of any body it has
+   * come within reach of.
+   */
+  private keepClearOfBodies(): void {
+    if (this.flyObstacles.length === 0) return;
+    const padding = this.bodyPadding();
+    for (const body of this.flyObstacles) {
+      body.object.getWorldPosition(this.obstaclePosition);
+      this.obstacleOffset.subVectors(this.sd.position, this.obstaclePosition);
+      const keep = body.radius + padding;
+      const distance = this.obstacleOffset.length();
+      if (distance >= keep) continue;
+      if (distance < 1e-6) this.obstacleOffset.copy(this.flyAnchor?.up ?? WORLD_UP);
+      this.sd.position.copy(this.obstaclePosition).addScaledVector(this.obstacleOffset.normalize(), keep);
+    }
   }
 
   /** Configurator: hold the ship for manual posing (no autonomy, no escort). */
@@ -521,6 +733,7 @@ export class StarDestroyerMoments {
       }
       const t = this.phaseTime;
       this.poseOnFlyover(anchor, spec, t);
+      this.keepClearOfBodies();
       this.liftClearOfCamera(frame.camera);
       const total = flyoverDuration(spec);
       // Fade the extra glow out as it gets small in the distance.
@@ -586,7 +799,8 @@ export class StarDestroyerMoments {
       this.direction,
       flyoverDistanceAt(spec, t),
     );
-    this.aim(this.direction, WORLD_UP);
+    // HD-17: level in the camera's frame (the Falcon's, in moon orbit), not world up.
+    this.aim(this.direction, anchor.up);
     this.bankQuat.setFromAxisAngle(this.localForwardAxis, THREE.MathUtils.degToRad(spec.bankDeg));
     this.sd.quaternion.multiply(this.bankQuat);
   }
@@ -611,7 +825,9 @@ export class StarDestroyerMoments {
       c.z > min.z - margin && c.z < min.z + size.z + margin &&
       c.y > min.y - margin && c.y < min.y + size.y + margin
     ) {
-      this.sd.position.y += (c.y - (min.y - margin)) * scale;
+      // Along the hull's own up (HD-17: not always world up any more).
+      this.shipUp.set(0, 1, 0).applyQuaternion(this.sd.quaternion);
+      this.sd.position.addScaledVector(this.shipUp, (c.y - (min.y - margin)) * scale);
     }
   }
 
