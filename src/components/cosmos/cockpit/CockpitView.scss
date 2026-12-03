@@ -41,12 +41,20 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   transition-property: transform;
   transition-timing-function: $ease;
 
-  img {
+  // Only the painting itself (the console's and seats' images sit in their own layers).
+  > img {
     display: block;
     width: 100%;
     height: 100%;
     user-select: none;
     filter: brightness(0.92) contrast(1.04);
+    // HD-18: the painting on its own layer, so the browser keeps it as one
+    // image (2172px) and the GPU scales it. Painted as part of the panorama,
+    // it was rasterized at the zoom: ~8x for the left wall's close-ups on a
+    // 1.75 DPR screen (~17,600 x 5,900px), far past the GPU's tile budget, so
+    // backing out of a close-up could show unpainted tiles (the universe
+    // through them) while it caught up. The right wall's zooms are ~5x.
+    will-change: transform;
   }
 }
 
