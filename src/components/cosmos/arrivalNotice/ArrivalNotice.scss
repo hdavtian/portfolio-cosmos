@@ -45,6 +45,22 @@
     box-shadow: 0 0 16px rgba(80, 210, 255, 0.35);
   }
 
+  // HD-18: a one-off message (no arrival to wait for). Rejected: red, a short
+  // shake (Mjolnir's "You are not yet worthy"). Info: cyan.
+  &.tone-rejected,
+  &.tone-rejected.is-leaving {
+    border-color: rgba(255, 90, 90, 0.85);
+    background: rgba(32, 6, 8, 0.9);
+    color: #ffb3b3;
+    box-shadow: 0 0 16px rgba(255, 60, 60, 0.35);
+  }
+
+  &.tone-rejected.is-arrived {
+    animation:
+      arrival-notice-in 0.35s ease-out,
+      arrival-notice-shake 0.45s ease-in-out 0.35s;
+  }
+
   &.is-leaving {
     opacity: 0;
   }
@@ -64,6 +80,11 @@
   .arrival-notice.is-leaving & {
     background: #6ee6ff;
     box-shadow: 0 0 8px #6ee6ff;
+  }
+
+  .arrival-notice.tone-rejected & {
+    background: #ff5a5a;
+    box-shadow: 0 0 8px #ff5a5a;
   }
 }
 
@@ -90,10 +111,26 @@
   }
 }
 
+@keyframes arrival-notice-shake {
+  0%,
+  100% {
+    transform: translate(-50%, 0);
+  }
+  20%,
+  60% {
+    transform: translate(calc(-50% - 5px), 0);
+  }
+  40%,
+  80% {
+    transform: translate(calc(-50% + 5px), 0);
+  }
+}
+
 // Reduced motion: no slide-in, no pulse; the color change still says it arrived.
 @media (prefers-reduced-motion: reduce) {
   .arrival-notice,
-  .arrival-notice.is-approaching {
+  .arrival-notice.is-approaching,
+  .arrival-notice.tone-rejected.is-arrived {
     animation: none;
   }
 }

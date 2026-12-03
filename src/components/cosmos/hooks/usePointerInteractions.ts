@@ -6,6 +6,7 @@ import {
   createFocusedMoonRotationHandlers,
   createPointerInteractionHandlers,
 } from "../ResumeSpace3D.interaction";
+import type { VesselTarget } from "../vesselPicking";
 
 export const usePointerInteractions = (params: {
   mountRef: RefObject<HTMLDivElement | null>;
@@ -58,6 +59,7 @@ export const usePointerInteractions = (params: {
       onHologramPanelPicked?: (panelIndex: number) => void;
       onHologramPanelHover?: (panelIndex: number | null) => void;
       onHologramEmptyClick?: () => void;
+      getVesselTargets?: () => VesselTarget[];
     }) =>
       createPointerInteractionHandlers({
         mountRef,
@@ -79,6 +81,7 @@ export const usePointerInteractions = (params: {
         onHologramPanelPicked: args.onHologramPanelPicked,
         onHologramPanelHover: args.onHologramPanelHover,
         onHologramEmptyClick: args.onHologramEmptyClick,
+        getVesselTargets: args.getVesselTargets,
       }),
     [focusedMoonRef, insideShipRef, mountRef, orbitActiveRef],
   );
