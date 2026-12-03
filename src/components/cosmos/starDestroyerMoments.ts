@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ShipRimLight } from "./careerGallery/falconHeatAndRim";
 import { FALCON_SCALE } from "./scaleConfig";
+import { EngineFlare } from "./engineGlow";
 
 /**
  * Scripted Star Destroyer appearances. Nothing waits for them and they never
@@ -158,9 +159,27 @@ const ESCORT_OUT_DISTANCE = 3200;
 /** Engine glow: the model's nozzle material, and sprite size per nozzle radius. */
 const ENGINE_GLOW_MATERIAL_NAME = "BlueEngineGlow";
 const ENGINE_GLOW_SIZE = 3.2;
-const ENGINE_GLOW_COLOR = 0x9cc8ff;
+/** HD-18: the Destroyer's engines burn red (the Falcon's are blue). */
+const ENGINE_GLOW_COLOR = 0xff7a5c;
+const ENGINE_NOZZLE_COLOR = 0xff4a2e;
+const ENGINE_LIGHT_COLOR = 0xff6a48;
 /** Nozzle material brightness while shown (its own color sits below the bloom threshold). */
 const ENGINE_MATERIAL_GLOW = 4;
+/**
+ * HD-18: the engines also answer its motion wherever it flies (the patrol
+ * too): its speed (it cruises ~4,000 u/s on patrol), and a flare when it
+ * speeds up or turns. A jump faster than this is a reposition (parking), not flight.
+ */
+const ENGINE_CRUISE_SPEED = 3000;
+/** The patrol's sublight top speed (StarDestroyerCruiser's SUBLIGHT_MAX): a low glow up to it. */
+const ENGINE_SUBLIGHT_SPEED = 9;
+const ENGINE_SUBLIGHT_LOOK = 0.25;
+const ENGINE_TELEPORT_SPEED = 40_000;
+/** Cruising alone lights it this much; the flare takes it to full and swells the glow. */
+const ENGINE_CRUISE_LOOK = 0.6;
+const ENGINE_FLARE_SWELL = 0.7;
+/** Below this the Destroyer is parked out of the universe (see park()). */
+const PARKED_BELOW_Y = -50_000;
 
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
@@ -171,9 +190,10 @@ const createGlowTexture = (): THREE.Texture | null => {
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, "rgba(235,245,255,1)");
-  grad.addColorStop(0.3, "rgba(140,190,255,0.8)");
-  grad.addColorStop(1, "rgba(40,90,255,0)");
+  // HD-18: a red burn, white-hot at the core.
+  grad.addColorStop(0, "rgba(255,240,230,1)");
+  grad.addColorStop(0.3, "rgba(255,130,95,0.8)");
+  grad.addColorStop(1, "rgba(255,40,20,0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 64);
   const texture = new THREE.CanvasTexture(canvas);
@@ -304,6 +324,15 @@ export class StarDestroyerMoments {
   private readonly glowMaterial: THREE.SpriteMaterial;
   private readonly glowSprites: THREE.Sprite[] = [];
   private readonly engineMaterials: THREE.MeshStandardMaterial[] = [];
+  /** HD-18: the moments' own engine look (0..1), combined each frame with its motion. */
+  private lookAmount = 0;
+  private readonly engineFlare = new EngineFlare({ accel: 3000, turn: 0.35, underWay: 6 });
+  private readonly lastEnginePosition = new THREE.Vector3();
+  private readonly engineMotion = new THREE.Vector3();
+  private readonly engineHeading = new THREE.Vector3(0, 0, 1);
+  private readonly enginePosition = new THREE.Vector3();
+  private hasEnginePosition = false;
+  private motionLook = 0;
 
   private readonly shipForward = new THREE.Vector3();
   private readonly shipUp = new THREE.Vector3();
@@ -346,9 +375,66 @@ export class StarDestroyerMoments {
       sprite.position.copy(nozzle.center);
       sprite.position.z -= nozzle.radius * 0.35;
       sprite.scale.setScalar(nozzle.radius * ENGINE_GLOW_SIZE);
+      sprite.userData.baseScale = nozzle.radius * ENGINE_GLOW_SIZE;
       sprite.name = "StarDestroyerEngineGlow";
       sd.add(sprite);
       this.glowSprites.push(sprite);
+    }
+    // HD-18: red engines (the model's nozzles are plain blue colors, no maps).
+    for (const material of this.engineMaterials) {
+      material.color.setHex(ENGINE_NOZZLE_COLOR);
+      material.emissive.setHex(ENGINE_NOZZLE_COLOR);
+    }
+    (sd.userData.engineLight as THREE.PointLight | undefined)?.color.setHex(ENGINE_LIGHT_COLOR);
+  }
+
+  /**
+   * HD-18: every frame, wherever it flies (moments or the patrol): the
+   * engines answer its speed and flare as it speeds up or turns, on top of
+   * the moments' own look. Allocation-free.
+   */
+  private driveEngines(dt: number): void {
+    const step = Math.min(Math.max(dt, 1 / 240), 0.1);
+    const position = this.sd.getWorldPosition(this.enginePosition);
+    let speed = 0;
+    if (this.hasEnginePosition) {
+      this.engineMotion.subVectors(position, this.lastEnginePosition);
+      speed = this.engineMotion.length() / step;
+    }
+    const parked = position.y < PARKED_BELOW_Y;
+    if (parked || speed > ENGINE_TELEPORT_SPEED) {
+      // Parked, or just repositioned: no flight to read.
+      this.engineFlare.reset();
+      speed = 0;
+    } else if (speed > 1) {
+      this.engineHeading.copy(this.engineMotion).normalize();
+    }
+    this.lastEnginePosition.copy(position);
+    this.hasEnginePosition = true;
+    this.engineFlare.update(speed, this.engineHeading, step);
+    const flare = this.engineFlare.level;
+    const cruise = THREE.MathUtils.clamp(speed / ENGINE_CRUISE_SPEED, 0, 1);
+    const sublight = THREE.MathUtils.clamp(speed / ENGINE_SUBLIGHT_SPEED, 0, 1);
+    const target = parked
+      ? 0
+      : Math.min(1, Math.max(sublight * ENGINE_SUBLIGHT_LOOK, cruise * ENGINE_CRUISE_LOOK) + flare);
+    this.motionLook += (target - this.motionLook) * (1 - Math.exp(-5 * step));
+    const amount = Math.max(this.lookAmount, this.motionLook);
+
+    const engine = this.sd.userData.engineLight as THREE.PointLight | undefined;
+    // The point light is the patrol's (StarDestroyerCruiser drives it, red,
+    // each frame); the moments take it only while they're showing the ship.
+    if (engine && this.lookAmount > 0) {
+      engine.intensity = 0.5 + amount * 8;
+      engine.color.setHex(ENGINE_LIGHT_COLOR);
+    }
+    this.glowMaterial.opacity = amount * 0.9;
+    const swell = 1 + flare * ENGINE_FLARE_SWELL;
+    for (const sprite of this.glowSprites) {
+      sprite.scale.setScalar(((sprite.userData.baseScale as number | undefined) ?? 1) * swell);
+    }
+    for (const material of this.engineMaterials) {
+      material.emissiveIntensity = 1 + amount * (ENGINE_MATERIAL_GLOW - 1) * (1 + flare * 0.5);
     }
   }
 
@@ -721,6 +807,7 @@ export class StarDestroyerMoments {
 
   /** Call right before the main render (after the camera and ship moved). */
   update(dt: number, frame: StarDestroyerMomentsFrame): void {
+    this.driveEngines(dt);
     if (this.phase === "parked" || this.phase === "preview") return;
     this.phaseTime += Math.min(dt, 0.1);
 
@@ -862,16 +949,12 @@ export class StarDestroyerMoments {
 
   /** Engine glow, rim outline and brighter fill while on screen. */
   private setLook(amount: number, shown: boolean): void {
-    const engine = this.sd.userData.engineLight as THREE.PointLight | undefined;
-    if (engine) engine.intensity = 0.5 + amount * 8;
+    // The engines themselves: driveEngines, each frame (with its motion).
+    this.lookAmount = amount;
     const key = this.sd.userData.readabilityKey as THREE.PointLight | undefined;
     const rim = this.sd.userData.readabilityRim as THREE.PointLight | undefined;
     if (key) key.intensity = 0.22 + amount * 1.6;
     if (rim) rim.intensity = 0.2 + amount * 1.3;
-    this.glowMaterial.opacity = amount * 0.9;
-    for (const material of this.engineMaterials) {
-      material.emissiveIntensity = 1 + amount * (ENGINE_MATERIAL_GLOW - 1);
-    }
     this.rim.setVisible(shown);
   }
 }

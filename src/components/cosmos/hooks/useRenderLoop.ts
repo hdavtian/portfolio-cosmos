@@ -6,7 +6,7 @@ import { isCinematicSuspended, subscribeCinematicSuspended } from "../../../lib/
 import { dinfo, dwarn } from "../../../lib/debugLog";
 import { emitCosmosEvent } from "../cosmosEventBus";
 import type { DashcamController } from "../dashcamTV";
-import { applyEngineGlow } from "../engineGlow";
+import { applyEngineGlow, EngineFlare } from "../engineGlow";
 import { computeFalconFollowCameraPose } from "../falconFollowCameraPose";
 import { applyIdleCameraSway, updateIdleShipHover } from "../idleShipHover";
 import { planMainView, renderHoloDisplays } from "../cockpit/holoChart3D";
@@ -225,6 +225,8 @@ export const useRenderLoop = () => {
       const CINEMATIC_MAX_FRAME_STEP_MS = 250;
       const _engineForward = new THREE.Vector3();
       const _engineVelocity = new THREE.Vector3();
+      // HD-18: the Falcon's engines flare when it speeds up or turns.
+      const _falconFlare = new EngineFlare();
       // Default cockpit/cabin positions ΓÇö from ship-labeling system.
       // Cockpit INTERIOR ΓÇö offset inward from the exterior surface label.
       // Exterior surface was (-6.2, 3.6, 7.1). Interior: ~0.8 inward (+X),
@@ -2284,11 +2286,12 @@ export const useRenderLoop = () => {
             );
             // A point light alone is invisible: brighten the hull's engine
             // grille and the glow sprites along it, swelling at punch speeds.
+            // HD-18: and flaring as it speeds up or turns.
             applyEngineGlow(
               ship,
               engineLight,
               engineLight.intensity / 4,
-              forwardSpeed,
+              _falconFlare.update(forwardSpeed, _engineForward, deltaSeconds),
               now / 1000,
             );
           }

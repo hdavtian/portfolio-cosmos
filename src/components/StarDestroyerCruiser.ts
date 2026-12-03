@@ -711,12 +711,13 @@ export class StarDestroyerCruiser {
       engineLight.intensity = 1.0 + f * 8.0;
       engineLight.distance =
         SD_ENGINE_LIGHT_BASE + f * SD_ENGINE_LIGHT_LIGHTSPEED;
-      engineLight.color.setRGB(0.4 + f * 0.5, 0.5 + f * 0.4, 0.9 + f * 0.1);
+      // HD-18: the Destroyer's engines burn red, hotter (whiter) at light speed.
+      engineLight.color.setRGB(0.9 + f * 0.1, 0.35 + f * 0.35, 0.25 + f * 0.3);
     } else {
       const f = Math.min(this.speed / SUBLIGHT_MAX, 1);
       engineLight.intensity = 0.5 + f * 3.5;
       engineLight.distance = SD_ENGINE_LIGHT_BASE + f * SD_ENGINE_LIGHT_RANGE;
-      engineLight.color.setRGB(0.2 + f * 0.4, 0.35 + f * 0.45, 0.8 + f * 0.2);
+      engineLight.color.setRGB(0.7 + f * 0.3, 0.2 + f * 0.2, 0.12 + f * 0.1);
     }
   }
 
