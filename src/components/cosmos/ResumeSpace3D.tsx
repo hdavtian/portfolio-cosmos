@@ -177,7 +177,8 @@ import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
 import type { HoloBody } from "./cockpit/CockpitHoloMap";
 import CockpitTargeting from "./cockpit/CockpitTargeting";
 import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
-import { CockpitToggleButton, describeCockpitBlock } from "./cockpit/CockpitToggleButton";
+import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
+import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {

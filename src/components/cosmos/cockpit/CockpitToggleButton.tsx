@@ -1,6 +1,7 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import "./CockpitButton.scss";
+import { describeCockpitBlock } from "./cockpitBlock";
 
 /**
  * HD-18: one button for the cockpit, in one place: "Enter cockpit" outside,
@@ -9,15 +10,6 @@ import "./CockpitButton.scss";
  */
 
 export type CockpitToggleStage = "approach" | "inside" | "leaving" | "gone" | null;
-
-export const describeCockpitBlock = (blockedBy: string | null): string =>
-  !blockedBy
-    ? "Cockpit view (C)"
-    : blockedBy === "loading"
-      ? "Cockpit view: available once the universe has loaded"
-      : blockedBy === "this destination"
-        ? "Cockpit view isn't available right now"
-        : `Cockpit view isn't available while exploring ${blockedBy}`;
 
 export const CockpitToggleButton: React.FC<{
   stage: CockpitToggleStage;
