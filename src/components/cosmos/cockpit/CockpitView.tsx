@@ -694,9 +694,11 @@ const CockpitView: React.FC<Props> = ({
   const navLit = !navOpened || (!!navConsole && !navConsole.currentTarget && !navConsole.isNavigating);
   const shortcutState = (id: ShortcutTarget, lit: boolean): ShortcutState =>
     view === id ? "here" : lit ? "lit" : "muted";
+  // In the order they sit in the cockpit, left to right: the left wall's two
+  // screens, the viewport with the ship's log in the console below it, then
+  // the right wall's navicomputer. (The row's grid places the log under the
+  // viewport; this order is also the keyboard's.)
   const shortcuts: CockpitShortcut[] = [
-    // The view out of the window: never news, just the way back to it.
-    { id: "front", label: "Viewport", hint: "Look out of the window", state: shortcutState("front", false) },
     {
       id: "monitor",
       label: "Ship's computer",
@@ -713,6 +715,14 @@ const CockpitView: React.FC<Props> = ({
           },
         ]
       : []),
+    // The view out of the window: never news, just the way back to it.
+    { id: "front", label: "Viewport", hint: "Look out of the window", state: shortcutState("front", false) },
+    {
+      id: "console",
+      label: "Ship's log",
+      hint: newLogCount > 0 ? `${newLogCount} new ${newLogCount === 1 ? "entry" : "entries"}` : "Flight log and tools",
+      state: shortcutState("console", newLogCount > 0),
+    },
     ...(navConsole
       ? [
           {
@@ -723,12 +733,6 @@ const CockpitView: React.FC<Props> = ({
           },
         ]
       : []),
-    {
-      id: "console",
-      label: "Ship's log",
-      hint: newLogCount > 0 ? `${newLogCount} new ${newLogCount === 1 ? "entry" : "entries"}` : "Flight log and tools",
-      state: shortcutState("console", newLogCount > 0),
-    },
   ];
   // Lightning past the Falcon: static across the screens for a moment, and logged.
   const strikeAt = mjolnir?.strikeAt ?? 0;

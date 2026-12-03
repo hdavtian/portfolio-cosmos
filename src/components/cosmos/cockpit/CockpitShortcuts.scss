@@ -19,9 +19,33 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
+// Laid out like the cockpit: the left wall's screens, the viewport with the
+// ship's log (the console) under it, the right wall's navicomputer. The side
+// buttons sit centered on the middle pair.
 .cockpit-shortcuts__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  grid-template-areas:
+    "monitor scanner front navmonitor"
+    "monitor scanner console navmonitor";
+  align-items: center;
   gap: 8px;
+
+  [data-shortcut="monitor"] {
+    grid-area: monitor;
+  }
+  [data-shortcut="scanner"] {
+    grid-area: scanner;
+  }
+  [data-shortcut="front"] {
+    grid-area: front;
+  }
+  [data-shortcut="console"] {
+    grid-area: console;
+  }
+  [data-shortcut="navmonitor"] {
+    grid-area: navmonitor;
+  }
   padding: 6px;
   border: 1px solid rgba(120, 200, 230, 0.22);
   border-radius: 10px;
