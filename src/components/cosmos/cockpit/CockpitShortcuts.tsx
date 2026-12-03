@@ -1,10 +1,13 @@
 import React from "react";
 import type { CockpitScreen } from "./cockpitRoute";
+
+/** A shortcut's destination: a screen, or the windshield ("front"). */
+export type ShortcutTarget = CockpitScreen | "front";
 import "./CockpitShortcuts.scss";
 
 /**
  * HD-19: a row of shortcut buttons in the cockpit's lower right, one per
- * screen. Each one is lit (something new there), muted (seen; still works),
+ * screen, and one for the view out of the window. Each one is lit (something new there), muted (seen; still works),
  * or "you are here". Clicking walks the camera to that screen the way a
  * pilot would, unless "Skip transitions" is checked, when it glides straight
  * there.
@@ -13,7 +16,7 @@ import "./CockpitShortcuts.scss";
 export type ShortcutState = "lit" | "muted" | "here";
 
 export interface CockpitShortcut {
-  id: CockpitScreen;
+  id: ShortcutTarget;
   label: string;
   /** What it's for, in the hint; and, when lit, what's new. */
   hint: string;
@@ -23,14 +26,21 @@ export interface CockpitShortcut {
 interface Props {
   shortcuts: CockpitShortcut[];
   /** The screen being walked to, while the walk plays. */
-  going: CockpitScreen | null;
-  onPick: (id: CockpitScreen) => void;
+  going: ShortcutTarget | null;
+  onPick: (id: ShortcutTarget) => void;
   skipTransitions: boolean;
   onSkipTransitions: (skip: boolean) => void;
   hidden?: boolean;
 }
 
-const ICONS: Record<CockpitScreen, React.ReactNode> = {
+const ICONS: Record<ShortcutTarget, React.ReactNode> = {
+  // The windshield's arch, looking out.
+  front: (
+    <>
+      <path d="M3.5 18.5V12a8.5 8.5 0 0 1 17 0v6.5z" />
+      <path d="M12 3.5v15M3.8 13h16.4" />
+    </>
+  ),
   // A monitor on its stand.
   monitor: (
     <>

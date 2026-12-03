@@ -14,7 +14,7 @@ import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
 import CockpitSkillsLattice from "./CockpitSkillsLattice";
 import CockpitLog, { type CockpitTool } from "./CockpitLog";
 import { useCockpitLog, type ShipLogLike } from "./useCockpitLog";
-import CockpitShortcuts, { type CockpitShortcut, type ShortcutState } from "./CockpitShortcuts";
+import CockpitShortcuts, { type CockpitShortcut, type ShortcutState, type ShortcutTarget } from "./CockpitShortcuts";
 import { cockpitRoute, isZoomStep } from "./cockpitRoute";
 import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { JobSkill } from "../spaceContent";
@@ -637,7 +637,7 @@ const CockpitView: React.FC<Props> = ({
   };
   const reducedMotion = useMemo(() => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
   // The screen a shortcut's walk is heading for, while it plays.
-  const [going, setGoing] = useState<CloseUp | null>(null);
+  const [going, setGoing] = useState<ShortcutTarget | null>(null);
   const walkId = useRef(0);
   const viewRef = useRef(view);
   useEffect(() => {
@@ -649,12 +649,13 @@ const CockpitView: React.FC<Props> = ({
    * motion), one glide straight there. Anything the pilot does on the way
    * takes over from wherever the walk has got to.
    */
-  const pickShortcut = (target: CloseUp) => {
+  const pickShortcut = (target: ShortcutTarget) => {
     if (moving || view === target) return;
     walkId.current += 1;
     if (skipTransitions || reducedMotion) {
       setGoing(null);
-      if (target === "monitor") openComputer();
+      if (target === "front") goToViewport();
+      else if (target === "monitor") openComputer();
       else if (target === "navmonitor") openNavComputer();
       else if (target === "scanner") openViewer();
       else openLog();
@@ -691,9 +692,11 @@ const CockpitView: React.FC<Props> = ({
     .join(" and ");
   const newLogCount = logEntries.filter((entry) => entry.id > seenLogId).length;
   const navLit = !navOpened || (!!navConsole && !navConsole.currentTarget && !navConsole.isNavigating);
-  const shortcutState = (id: CloseUp, lit: boolean): ShortcutState =>
+  const shortcutState = (id: ShortcutTarget, lit: boolean): ShortcutState =>
     view === id ? "here" : lit ? "lit" : "muted";
   const shortcuts: CockpitShortcut[] = [
+    // The view out of the window: never news, just the way back to it.
+    { id: "front", label: "Viewport", hint: "Look out of the window", state: shortcutState("front", false) },
     {
       id: "monitor",
       label: "Ship's computer",
@@ -1111,7 +1114,7 @@ const CockpitView: React.FC<Props> = ({
         </button>
       )}
 
-      {/* HD-19: shortcuts to each screen, lower right. */}
+      {/* HD-19: shortcuts to the viewport and each screen, lower right. */}
       <CockpitShortcuts
         shortcuts={shortcuts}
         going={going}
