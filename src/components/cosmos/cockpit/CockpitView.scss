@@ -666,25 +666,6 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
-// A moon's details waiting on the ship's computer: its sign pulses and shows
-// even when the mouse is elsewhere, until the screen has been opened.
-.cockpit-turn.is-alert .cockpit-turn__sign {
-  opacity: 1;
-  border-color: rgba(255, 196, 90, 0.75);
-  color: #ffd98a;
-  animation: cockpit-incoming 1.6s ease-in-out infinite;
-}
-
-@keyframes cockpit-incoming {
-  0%,
-  100% {
-    box-shadow: 0 0 0 rgba(255, 196, 90, 0);
-  }
-  50% {
-    box-shadow: 0 0 26px rgba(255, 196, 90, 0.6);
-  }
-}
-
 // The ship's computer away from a moon.
 .cockpit-screen__empty {
   margin: 18% auto 0;

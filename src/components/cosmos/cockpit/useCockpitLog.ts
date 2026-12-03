@@ -52,6 +52,8 @@ export function useCockpitLog(options: {
 }) {
   const { shipLogs, patrol, getBodies, mjolnir } = options;
   const [entries, setEntries] = useState<CockpitLogEntry[]>([]);
+  // HD-19: the vessels in contact now ("destroyer,mjolnir"), for the viewer's shortcut.
+  const [contacts, setContacts] = useState("");
   const nextId = useRef(1);
   const seenShipLog = useRef(new Set<number>());
 
@@ -116,6 +118,8 @@ export function useCockpitLog(options: {
           addRef.current(`Contact lost: ${name}`, "contact");
         }
       }
+      const inContactNow = [...inContact].sort().join(",");
+      setContacts((current) => (current === inContactNow ? current : inContactNow));
       // Mjolnir's moves, while it's near enough to see.
       if (hammer && inContact.has("mjolnir")) {
         const doing = hammer.describe();
@@ -128,5 +132,5 @@ export function useCockpitLog(options: {
     return () => window.clearInterval(timer);
   }, []);
 
-  return { entries, add: (text: string, kind: CockpitLogEntry["kind"]) => addRef.current(text, kind) };
+  return { entries, contacts, add: (text: string, kind: CockpitLogEntry["kind"]) => addRef.current(text, kind) };
 }

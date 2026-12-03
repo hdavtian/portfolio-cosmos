@@ -14,6 +14,8 @@ import CockpitViewer, { type ViewerProps } from "./CockpitViewer";
 import CockpitSkillsLattice from "./CockpitSkillsLattice";
 import CockpitLog, { type CockpitTool } from "./CockpitLog";
 import { useCockpitLog, type ShipLogLike } from "./useCockpitLog";
+import CockpitShortcuts, { type CockpitShortcut, type ShortcutState } from "./CockpitShortcuts";
+import { cockpitRoute, isZoomStep } from "./cockpitRoute";
 import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { JobSkill } from "../spaceContent";
 import { setMainViewMode } from "./holoChart3D";
@@ -193,6 +195,24 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 const EDGE_ZONE = 0.14;
 const PAN_MS = 1250;
 const ZOOM_MS = 1100;
+// HD-19: a shortcut's walk pauses this long at each stop on the way.
+const WALK_PAUSE_MS = 400;
+const SKIP_TRANSITIONS_KEY = "cockpit.skipTransitions";
+const NAV_OPENED_KEY = "cockpit.navOpened";
+const readFlag = (store: Storage, key: string) => {
+  try {
+    return store.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+};
+const writeFlag = (store: Storage, key: string, on: boolean) => {
+  try {
+    store.setItem(key, on ? "1" : "0");
+  } catch {
+    // Storage off (private mode): remembered for this visit only.
+  }
+};
 
 /** The panorama's scale and offset for a view, in a window this size. */
 function placement(view: View, vw: number, vh: number) {
@@ -401,24 +421,28 @@ const CockpitView: React.FC<Props> = ({
   );
 
   /** Zoom into the Falcon monitor, then switch its screen on with a program. */
+  /** Arrived at the Falcon monitor: its screen comes on. */
+  const screenOnAtMonitor = useCallback(() => {
+    setScreenOn(true);
+    if (content) setSeenTitle(content.title);
+    // The wall screen was already showing a program: carry on with it,
+    // straight away (no glitch, which would leave the screen empty and
+    // the painting showing through for a moment).
+    const carry = lastProgram ?? programs[0];
+    if (carry) {
+      setLastProgram(carry);
+      setProgram(carry);
+    }
+  }, [content, lastProgram, programs]);
+  // For a shortcut's walk, which arrives seconds after it set off.
+  const screenOnAtMonitorRef = useRef(screenOnAtMonitor);
+  useEffect(() => {
+    screenOnAtMonitorRef.current = screenOnAtMonitor;
+  });
   const openComputer = useCallback(() => {
-    if (moving) return;
-    const zoomIn = () =>
-      go("monitor", view === "left" || view === "scanner" ? ZOOM_MS : PAN_MS, () => {
-        setScreenOn(true);
-        if (content) setSeenTitle(content.title);
-        // The wall screen was already showing a program: carry on with it,
-        // straight away (no glitch, which would leave the screen empty and
-        // the painting showing through for a moment).
-        const carry = lastProgram ?? programs[0];
-        if (carry) {
-          setLastProgram(carry);
-          setProgram(carry);
-        }
-      });
-    if (view === "monitor") return;
-    zoomIn();
-  }, [content, go, lastProgram, moving, programs, view]);
+    if (moving || view === "monitor") return;
+    go("monitor", view === "left" || view === "scanner" ? ZOOM_MS : PAN_MS, screenOnAtMonitor);
+  }, [go, moving, screenOnAtMonitor, view]);
 
   /**
    * Straight to another screen, from wherever we are: one glide, no backing
@@ -493,10 +517,11 @@ const CockpitView: React.FC<Props> = ({
   // Where each side of the window takes us from here, and its name. From the
   // monitor, both sides back out to the wall it's on. The way back to the
   // windshield shows just its arrow (`quiet`): you can see where it goes.
-  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean; alert?: boolean }>> =
+  const turns: Partial<Record<"left" | "right", { to: View; label: string; quiet?: boolean }>> =
     view === "front"
       ? {
-          left: { to: "left", label: incoming ? `Incoming: ${content?.title}` : "Ship's computer", alert: incoming },
+          // HD-19: a fixed name, like "Systems"; news is the shortcuts' job.
+          left: { to: "left", label: "Ship's computer" },
           right: { to: "right", label: "Systems" },
         }
       : view === "left"
@@ -575,12 +600,133 @@ const CockpitView: React.FC<Props> = ({
 
   const at = placement(view, size.w, size.h);
   // The ship's log, kept for the whole visit.
-  const { entries: logEntries, add: addLogEntry } = useCockpitLog({
+  const {
+    entries: logEntries,
+    contacts,
+    add: addLogEntry,
+  } = useCockpitLog({
     shipLogs,
     patrol: navConsole?.destroyerPatrol,
     getBodies: getHoloBodies,
     mjolnir,
   });
+
+  // HD-19: the shortcuts. Each screen's button is lit while there's something
+  // new there, muted once it's been seen, and "here" while you're at it.
+  const lastLogId = logEntries.length ? logEntries[logEntries.length - 1].id : 0;
+  const [seenLogId, setSeenLogId] = useState(0);
+  const [seenContacts, setSeenContacts] = useState("");
+  const [navOpened, setNavOpened] = useState(() => readFlag(sessionStorage, NAV_OPENED_KEY));
+  useEffect(() => {
+    if (moving) return;
+    if (view === "console") setSeenLogId(lastLogId);
+    if (view === "scanner") setSeenContacts(contacts);
+    if (view === "navmonitor" && !navOpened) {
+      setNavOpened(true);
+      writeFlag(sessionStorage, NAV_OPENED_KEY, true);
+    }
+  }, [contacts, lastLogId, moving, navOpened, view]);
+  // A contact that's gone and comes back is news again.
+  useEffect(() => {
+    if (!contacts) setSeenContacts("");
+  }, [contacts]);
+  const [skipTransitions, setSkipTransitions] = useState(() => readFlag(localStorage, SKIP_TRANSITIONS_KEY));
+  const changeSkipTransitions = (skip: boolean) => {
+    setSkipTransitions(skip);
+    writeFlag(localStorage, SKIP_TRANSITIONS_KEY, skip);
+  };
+  const reducedMotion = useMemo(() => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
+  // The screen a shortcut's walk is heading for, while it plays.
+  const [going, setGoing] = useState<CloseUp | null>(null);
+  const walkId = useRef(0);
+  const viewRef = useRef(view);
+  useEffect(() => {
+    viewRef.current = view;
+  });
+  /**
+   * A shortcut: walks there the way a pilot would (back out, turn, zoom in),
+   * a short pause at each stop; or, with "Skip transitions" (or reduced
+   * motion), one glide straight there. Anything the pilot does on the way
+   * takes over from wherever the walk has got to.
+   */
+  const pickShortcut = (target: CloseUp) => {
+    if (moving || view === target) return;
+    walkId.current += 1;
+    if (skipTransitions || reducedMotion) {
+      setGoing(null);
+      if (target === "monitor") openComputer();
+      else if (target === "navmonitor") openNavComputer();
+      else if (target === "scanner") openViewer();
+      else openLog();
+      return;
+    }
+    const id = walkId.current;
+    const stops = cockpitRoute(view, target);
+    setGoing(target);
+    const step = (i: number, from: View) => {
+      if (walkId.current !== id) return;
+      if (viewRef.current !== from) {
+        setGoing(null);
+        return;
+      }
+      const next = stops[i];
+      if (from === "monitor") {
+        setMaximized(false);
+        setScreenOn(false);
+        setProgram(null);
+      }
+      go(next, isZoomStep(from, next) ? ZOOM_MS : PAN_MS, () => {
+        if (next === "monitor") screenOnAtMonitorRef.current();
+        if (walkId.current !== id) return;
+        if (i + 1 < stops.length) later(WALK_PAUSE_MS, () => step(i + 1, next));
+        else setGoing(null);
+      });
+    };
+    step(0, view);
+  };
+  const contactNames = contacts
+    .split(",")
+    .filter(Boolean)
+    .map((kind) => (kind === "destroyer" ? "Star Destroyer" : "Mjolnir"))
+    .join(" and ");
+  const newLogCount = logEntries.filter((entry) => entry.id > seenLogId).length;
+  const navLit = !navOpened || (!!navConsole && !navConsole.currentTarget && !navConsole.isNavigating);
+  const shortcutState = (id: CloseUp, lit: boolean): ShortcutState =>
+    view === id ? "here" : lit ? "lit" : "muted";
+  const shortcuts: CockpitShortcut[] = [
+    {
+      id: "monitor",
+      label: "Ship's computer",
+      hint: incoming ? `New: ${content?.title}` : "Projects, roles and tech",
+      state: shortcutState("monitor", incoming),
+    },
+    ...(viewer
+      ? [
+          {
+            id: "scanner" as const,
+            label: "Viewer",
+            hint: contactNames && contacts !== seenContacts ? `In sight: ${contactNames}` : "Look at the ship, moons, the Destroyer",
+            state: shortcutState("scanner", !!contacts && contacts !== seenContacts),
+          },
+        ]
+      : []),
+    ...(navConsole
+      ? [
+          {
+            id: "navmonitor" as const,
+            label: "Navicomputer",
+            hint: navLit && navOpened ? "No course set: chart one" : "Chart and plot a course",
+            state: shortcutState("navmonitor", navLit),
+          },
+        ]
+      : []),
+    {
+      id: "console",
+      label: "Ship's log",
+      hint: newLogCount > 0 ? `${newLogCount} new ${newLogCount === 1 ? "entry" : "entries"}` : "Flight log and tools",
+      state: shortcutState("console", newLogCount > 0),
+    },
+  ];
   // Lightning past the Falcon: static across the screens for a moment, and logged.
   const strikeAt = mjolnir?.strikeAt ?? 0;
   const [interference, setInterference] = useState(false);
@@ -938,7 +1084,7 @@ const CockpitView: React.FC<Props> = ({
           <button
             key={side}
             type="button"
-            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}${turns[side]!.alert ? " is-alert" : ""}`}
+            className={`cockpit-turn cockpit-turn--${side}${near === side || pressed === side ? " is-near" : ""}`}
             aria-label={turns[side]!.label}
             title={turns[side]!.label}
             onClick={() => turn(side)}
@@ -964,6 +1110,16 @@ const CockpitView: React.FC<Props> = ({
           </span>
         </button>
       )}
+
+      {/* HD-19: shortcuts to each screen, lower right. */}
+      <CockpitShortcuts
+        shortcuts={shortcuts}
+        going={going}
+        onPick={pickShortcut}
+        skipTransitions={skipTransitions}
+        onSkipTransitions={changeSkipTransitions}
+        hidden={stage !== "inside" || gone || maximized}
+      />
 
       {navigation && view === "front" && !moving && stage === "inside" && (
         <div className="cockpit-navigation">{navigation}</div>
