@@ -2,6 +2,7 @@ import type { SpaceResume } from "./spaceContent";
 import type React from "react";
 import * as THREE from "three";
 import { trackEvent } from "../../lib/analytics";
+import { pickVessel, type VesselTarget } from "./vesselPicking";
 
 export const createFocusedMoonRotationHandlers = (deps: {
   mountRef: React.RefObject<HTMLDivElement | null>;
@@ -126,6 +127,8 @@ export const createPointerInteractionHandlers = (deps: {
   onHologramPanelHover?: (panelIndex: number | null) => void;
   /** Callback when clicking empty space while hologram panels are active */
   onHologramEmptyClick?: () => void;
+  /** HD-18: the Falcon and Mjolnir, which answer a click (when nearer than a planet behind them). */
+  getVesselTargets?: () => VesselTarget[];
 }) => {
   const {
     mountRef,
@@ -147,7 +150,20 @@ export const createPointerInteractionHandlers = (deps: {
     onHologramPanelPicked,
     onHologramPanelHover,
     onHologramEmptyClick,
+    getVesselTargets,
   } = deps;
+
+  /** A ship (or Mjolnir) under the pointer, if it's in front of any planet there. */
+  const vesselUnderPointer = () => {
+    const targets = getVesselTargets?.() ?? [];
+    if (targets.length === 0) return null;
+    const vessel = pickVessel(raycaster, targets);
+    if (!vessel) return null;
+    const planet = raycaster
+      .intersectObjects(clickablePlanets, false)
+      .find((h) => h.object.userData.sectionIndex !== undefined);
+    return !planet || vessel.distance < planet.distance ? vessel : null;
+  };
 
   let hoveredObject: THREE.Object3D | null = null;
   let hoveredHologramPanelIndex: number | null = null;
@@ -199,6 +215,25 @@ export const createPointerInteractionHandlers = (deps: {
         document.body.style.cursor = "pointer";
         return;
       }
+    }
+
+    // HD-18: the Falcon or Mjolnir in front: its own cursor, no planet halo.
+    const vessel = vesselUnderPointer();
+    if (vessel) {
+      setHologramHover(null);
+      if (hoveredObject) {
+        const prev = hoveredObject;
+        prev.userData.isPointerOver = false;
+        if (!prev.userData.flashActive) prev.userData.hoverStartTime = 0;
+        if (prev.userData.hasHaloLayers) {
+          prev.userData.auroraTargetOpacity = 0;
+          prev.userData.ringTargetOpacity = 0;
+          prev.userData.coreTargetOpacity = 0;
+        }
+        hoveredObject = null;
+      }
+      document.body.style.cursor = vessel.target.cursor();
+      return;
     }
 
     const intersects = raycaster.intersectObjects(clickablePlanets, false);
@@ -369,6 +404,16 @@ export const createPointerInteractionHandlers = (deps: {
         exitFocusedMoon();
         return;
       }
+    }
+
+    // HD-18: the Falcon (into the cockpit) or Mjolnir (not worthy), when in
+    // front of whatever planet is behind; the click stops there.
+    const vessel = vesselUnderPointer();
+    if (vessel) {
+      trackEvent("vessel_click", { vessel: vessel.target.id });
+      vlog(`🖱️ ${vessel.target.id} clicked`);
+      vessel.target.onClick();
+      return;
     }
 
     // Check Star Destroyer click (recursive — GLTF model has nested meshes)

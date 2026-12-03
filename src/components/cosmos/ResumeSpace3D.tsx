@@ -177,7 +177,9 @@ import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
 import type { HoloBody } from "./cockpit/CockpitHoloMap";
 import CockpitTargeting from "./cockpit/CockpitTargeting";
 import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
-import "./cockpit/CockpitButton.scss";
+import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
+import { describeCockpitBlock } from "./cockpit/cockpitBlock";
+import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
@@ -2186,11 +2188,13 @@ export default function ResumeSpace3D({
   );
   // HD-17: "approaching / has arrived" at the top of the window for some
   // tools; each line also goes to the ship's log (and so the cockpit's).
-  const { notice: arrivalNotice, announce: announceArrival } = useArrivalNotice(
+  const { notice: arrivalNotice, announce: announceArrival, say: sayStatus } = useArrivalNotice(
     useCallback((text: string) => shipLog(text, "info"), [shipLog]),
   );
   const announceArrivalRef = useRef(announceArrival);
   announceArrivalRef.current = announceArrival;
+  const sayStatusRef = useRef(sayStatus);
+  sayStatusRef.current = sayStatus;
   const debugLog = useCallback(
     (source: string, message: string) => {
       if (source === "drone" && !logDroneDebugEnabled) return;
@@ -2254,6 +2258,10 @@ export default function ResumeSpace3D({
   const orbitCompanySlugRef = useRef<string | null>(null);
   const labelLayerRef = useRef<HTMLElement | null>(null);
   const enterCockpitRef = useRef<((source?: "details" | "button" | "auto" | "resume") => boolean) | null>(null);
+  // HD-18: the Falcon and Mjolnir answer clicks (set each render, below), and
+  // whether Mjolnir has turned the visitor down yet this visit.
+  const vesselTargetsRef = useRef<() => VesselTarget[]>(() => []);
+  const mjolnirRejectedRef = useRef(false);
   // Sticky: once the visitor chooses the cockpit, every trip flies from it
   // (it steps aside at destinations with their own interface) until they
   // leave it themselves.
@@ -6890,6 +6898,43 @@ export default function ResumeSpace3D({
    * cockpit holding the camera would prevent).
    */
   const destinationHasCamera = () => !followingSpaceshipRef.current && !isOrbiting();
+  // HD-18: what answers a click out in the universe. The Falcon: into the
+  // cockpit (as the button), or the button's reason why not. Mjolnir: "You
+  // are not yet worthy", then a red ✕ over it for the rest of the visit; not
+  // during About, where clicking it is how you get on the ride.
+  vesselTargetsRef.current = () => {
+    const targets: VesselTarget[] = [];
+    const ship = spaceshipRef.current;
+    if (ship && !cockpitStageRef.current) {
+      targets.push({
+        id: "falcon",
+        object: ship,
+        cursor: () => (cockpitBlockedReason() ? "not-allowed" : "pointer"),
+        onClick: () => {
+          const blocked = cockpitBlockedReason();
+          if (blocked) sayStatusRef.current(describeCockpitBlock(blocked), "info", { log: false });
+          else enterCockpitRef.current?.("button");
+        },
+      });
+    }
+    const hammer = mjolnirRef.current;
+    const aboutOn =
+      aboutMemorySquareActiveRef.current ||
+      (aboutJourneyRef.current?.phase ?? AboutJourneyPhase.IDLE) !== AboutJourneyPhase.IDLE;
+    if (hammer?.isLoaded && !hammer.isAway && !aboutOn) {
+      targets.push({
+        id: "mjolnir",
+        object: hammer.model,
+        cursor: () => (mjolnirRejectedRef.current ? RED_X_CURSOR : "pointer"),
+        onClick: () => {
+          mjolnirRejectedRef.current = true;
+          document.body.style.cursor = RED_X_CURSOR;
+          sayStatusRef.current("You are not yet worthy", "rejected");
+        },
+      });
+    }
+    return targets;
+  };
   const cockpitLater = (ms: number, fn: () => void) => {
     cockpitTimersRef.current.push(window.setTimeout(fn, ms));
   };
@@ -20969,6 +21014,7 @@ export default function ResumeSpace3D({
       onHologramEmptyClick: () => {
         hologramDroneRef.current?.clearLockedSear();
       },
+      getVesselTargets: () => vesselTargetsRef.current(),
     });
 
     const onPointerMoveGlobal = (event: PointerEvent) => {
@@ -22625,25 +22671,13 @@ export default function ResumeSpace3D({
           {arrivalNotice && <ArrivalNotice notice={arrivalNotice} />}
           {!isLoading && sceneReady && (
             // HD-16: the cockpit from anywhere it can be (also the C key).
-            <button
-              type="button"
-              className="cosmos-cockpit-button"
-              disabled={!!cockpitBlockedBy}
-              title={
-                cockpitBlockedBy
-                  ? cockpitBlockedBy === "loading"
-                    ? "Cockpit view: available once the universe has loaded"
-                    : cockpitBlockedBy === "this destination"
-                      ? "Cockpit view isn't available right now"
-                      : `Cockpit view isn't available while exploring ${cockpitBlockedBy}`
-                  : "Cockpit view (C)"
-              }
-              onClick={() => enterCockpitRef.current?.("button")}
-              onMouseDown={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              Cockpit view
-            </button>
+            // HD-18: the same button leaves it, in the same place.
+            <CockpitToggleButton
+              stage={cockpitStage}
+              blockedBy={cockpitBlockedBy}
+              onEnter={() => enterCockpitRef.current?.("button")}
+              onLeave={() => leaveCockpitRef.current?.("user")}
+            />
           )}
           {!isLoading &&
             orbitPhase === "orbiting" &&

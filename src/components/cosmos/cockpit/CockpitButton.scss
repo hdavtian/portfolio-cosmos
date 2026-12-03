@@ -1,5 +1,6 @@
-// HD-16: the universe's "Cockpit view" button, beside Show Console. Greyed
-// out where the cockpit can't be; its tooltip says why.
+// HD-16/HD-18: the cockpit's one button, beside Show Console: "Enter cockpit"
+// outside, "Leave cockpit" inside, always in the same place. Greyed out where
+// the cockpit can't be; its tooltip says why.
 .cosmos-cockpit-button {
   position: absolute;
   top: 14px;
@@ -27,6 +28,29 @@
     opacity: 0.4;
     cursor: not-allowed;
   }
+
+  // Inside (and while stepping out): over the cockpit, same spot on screen.
+  &--over-cockpit {
+    position: fixed;
+    z-index: 100010;
+  }
+
+  &.is-inside {
+    border-color: rgba(255, 196, 120, 0.6);
+    color: rgba(255, 226, 190, 0.96);
+    box-shadow: 0 0 12px rgba(255, 170, 80, 0.18);
+
+    &:hover {
+      background: rgba(70, 44, 20, 0.9);
+    }
+  }
+}
+
+// The gallery maximized fills the window: the button steps aside with the
+// cockpit's other controls until it shrinks back.
+body:has(.cockpit--maximized) .cosmos-cockpit-button--over-cockpit {
+  opacity: 0;
+  pointer-events: none;
 }
 
 // HD-17: the Destroyer patrol switch moved off the main screen; it lives on

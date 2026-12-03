@@ -17,6 +17,8 @@ export interface ArrivalNoticeState {
   id: number;
   text: string;
   stage: ArrivalNoticeStage;
+  /** HD-18: a one-off message's look (no arrival to wait for). */
+  tone?: "rejected" | "info";
 }
 
 export interface ArrivalWatch {
@@ -90,7 +92,22 @@ export function useArrivalNotice(log: (text: string) => void) {
     later(POLL_MS, check);
   }, []);
 
+  /**
+   * HD-18: a one-off message, shown at once in the "arrived" stage for a few
+   * seconds (replacing any notice), then gone. Logged unless told not to.
+   */
+  const say = useCallback((text: string, tone: "rejected" | "info" = "info", options: { log?: boolean } = {}) => {
+    clearTimers();
+    const id = nextId.current++;
+    setNotice({ id, text, stage: "arrived", tone });
+    if (options.log !== false) logRef.current(text);
+    later(ARRIVED_MS, () => {
+      setNotice((current) => (current?.id === id ? { ...current, stage: "leaving" } : current));
+      later(LEAVE_MS, () => setNotice((current) => (current?.id === id ? null : current)));
+    });
+  }, []);
+
   useEffect(() => clearTimers, []);
 
-  return { notice, announce };
+  return { notice, announce, say };
 }

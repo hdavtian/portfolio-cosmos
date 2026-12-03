@@ -11,7 +11,7 @@ import "./ArrivalNotice.scss";
 export const ArrivalNotice: React.FC<{ notice: ArrivalNoticeState }> = ({ notice }) =>
   createPortal(
     <div
-      className={`arrival-notice is-${notice.stage}`}
+      className={`arrival-notice is-${notice.stage}${notice.tone ? ` tone-${notice.tone}` : ""}`}
       role="status"
       aria-live="polite"
       data-testid="arrival-notice"

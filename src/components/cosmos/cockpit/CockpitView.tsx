@@ -969,10 +969,9 @@ const CockpitView: React.FC<Props> = ({
         <div className="cockpit-navigation">{navigation}</div>
       )}
 
+      {/* HD-18: "Leave cockpit" is the universe's cockpit button (top right,
+          where "Enter cockpit" is), so it never moves. */}
       <div className="cockpit-bar">
-        <button type="button" className="cockpit-button cockpit-button--leave" onClick={onLeave}>
-          Leave cockpit
-        </button>
         <span className="cockpit-bar__company">{title}</span>
       </div>
 
