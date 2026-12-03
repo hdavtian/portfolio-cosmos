@@ -33,7 +33,9 @@ import {
   type BoxOccluder,
   type SphereOccluder,
 } from "./labelVisibility";
-import { StarDestroyerMoments } from "./starDestroyerMoments";
+import { StarDestroyerMoments, type FlyoverObstacle } from "./starDestroyerMoments";
+import { ArrivalNotice } from "./arrivalNotice/ArrivalNotice";
+import { useArrivalNotice } from "./arrivalNotice/useArrivalNotice";
 import { SunEnhancements, type SunOccluder } from "./celestial/SunEnhancements";
 import { ImpactFlash } from "./aboutJourney/impactFlash";
 // SD configurator (removable: delete sdConfigurator/ and lines marked "SD configurator")
@@ -2182,6 +2184,13 @@ export default function ResumeSpace3D({
       logAudioChannelEnabled,
     ],
   );
+  // HD-17: "approaching / has arrived" at the top of the window for some
+  // tools; each line also goes to the ship's log (and so the cockpit's).
+  const { notice: arrivalNotice, announce: announceArrival } = useArrivalNotice(
+    useCallback((text: string) => shipLog(text, "info"), [shipLog]),
+  );
+  const announceArrivalRef = useRef(announceArrival);
+  announceArrivalRef.current = announceArrival;
   const debugLog = useCallback(
     (source: string, message: string) => {
       if (source === "drone" && !logDroneDebugEnabled) return;
@@ -13321,15 +13330,47 @@ export default function ResumeSpace3D({
       previousBeforeRender.apply(this, args);
     };
 
-    const startFlyover = () => {
+    // HD-17: planets, moons and the sun, for the fly-over to keep clear of.
+    const collectFlyoverObstacles = (): FlyoverObstacle[] => {
+      const found: FlyoverObstacle[] = [];
+      const scale = new THREE.Vector3();
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        const ud = mesh.userData;
+        if (!mesh.isMesh || !(ud?.isPlanet || ud?.isSun)) return;
+        if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+        mesh.getWorldScale(scale);
+        const radius = (mesh.geometry.boundingSphere?.radius ?? 30) * Math.max(scale.x, scale.y, scale.z);
+        found.push({ name: ud.isSun ? "Sun" : String(ud.planetName ?? ud.moonId ?? "body"), object: mesh, radius });
+      });
+      return found;
+    };
+    starDestroyerMomentsRef.current?.setObstacleSource(collectFlyoverObstacles);
+
+    // `announce`: started from the ship's tools (the intro's own fly-over stays quiet).
+    const startFlyover = (announce = false) => {
       const moments = starDestroyerMomentsRef.current;
       const camera = sceneRef.current.camera;
       if (!moments || !camera || moments.isActive()) return false;
-      const info = moments.startFlyover(camera);
-      shipLog(
+      moments.setObstacleSource(collectFlyoverObstacles);
+      const info = moments.startFlyover(camera);      shipLog(
         `SD fly-over: hull ${info.hullLength.toFixed(1)} long, start (${info.spec.startRight}, ${info.spec.startUp}, ${info.spec.startForward}), angle left ${info.spec.yawLeftDeg}° down ${info.spec.pitchDownDeg}°`,
         "info",
       );
+      if (info.avoided) {
+        shipLog(
+          `SD fly-over: path turned ${Math.round(info.reroutedDeg)}° and moved out ${info.liftedBy}u to keep clear of ${info.avoided}`,
+          "info",
+        );
+      }
+      if (announce) {
+        announceArrivalRef.current({
+          approaching: "Star Destroyer approaching",
+          arrived: "Star Destroyer has arrived",
+          hasArrived: () => !!starDestroyerMomentsRef.current?.isFlyoverArrived(),
+          stillComing: () => !!starDestroyerMomentsRef.current?.isFlyingOver(),
+        });
+      }
       return true;
     };
     // The Falcon comes in first and stops (its hover); once the intro camera
@@ -13392,7 +13433,7 @@ export default function ResumeSpace3D({
 
     // Console helpers for trying the moments on demand.
     const win = window as unknown as Record<string, unknown>;
-    win.sdFlyover = () => startFlyover();
+    win.sdFlyover = () => startFlyover(true);
     // SD configurator
     win.sdConfigurator = () => openSdConfigurator(true);
     win.sdEscort = () => {
@@ -13505,11 +13546,25 @@ export default function ResumeSpace3D({
     scene.onBeforeRender = beforeRender;
 
     const win = window as unknown as Record<string, unknown>;
+    // HD-17: called from away, the status line says it's coming and when it's here.
+    const announceMjolnir = () => {
+      if (hammer.isWithFalcon || !hammer.isLoaded) return;
+      announceArrivalRef.current({
+        approaching: "Mjolnir approaching",
+        arrived: "Mjolnir has arrived",
+        hasArrived: () => hammer.isWithFalcon,
+        stillComing: () => !hammer.isAway,
+      });
+    };
     win.mjolnirCall = () => {
+      announceMjolnir();
       hammer.call();
       return hammer.describe();
     };
-    win.mjolnirStrike = () => hammer.strikeNow();
+    win.mjolnirStrike = () => {
+      announceMjolnir();
+      return hammer.strikeNow();
+    };
     win.mjolnirPark = (on = true) => {
       parked = !!on;
       return parked ? "Parked (away)" : "Roaming";
@@ -22565,25 +22620,9 @@ export default function ResumeSpace3D({
               {consoleVisible ? "Hide Console" : "Show Console"}
             </button>
           )}
-          {!isLoading && sceneReady && (
-            // HD-16: the Star Destroyer's patrol, on or off.
-            <button
-              type="button"
-              className={`cosmos-patrol-button${sdPatrolOn ? " is-on" : ""}`}
-              aria-pressed={sdPatrolOn}
-              title={
-                sdPatrolOn
-                  ? "Destroyer patrol is on: it roams the destinations and sometimes comes to watch you. Click to send it away."
-                  : "Destroyer patrol is off. Click to have the Star Destroyer roam the universe."
-              }
-              onClick={toggleSdPatrol}
-              onMouseDown={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              <span className="cosmos-patrol-button__lamp" aria-hidden="true" />
-              Destroyer patrol
-            </button>
-          )}
+          {/* HD-17: the Destroyer patrol switch is in the cockpit now (its chart
+              and the ship's tools), not on the main screen. */}
+          {arrivalNotice && <ArrivalNotice notice={arrivalNotice} />}
           {!isLoading && sceneReady && (
             // HD-16: the cockpit from anywhere it can be (also the C key).
             <button

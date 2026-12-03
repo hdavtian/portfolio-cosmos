@@ -1,0 +1,99 @@
+// HD-17: the status line at the top of the window. See ArrivalNotice.tsx.
+// Approaching: amber, pulsing softly. Arrived: cyan, steady. Then it fades.
+
+.arrival-notice {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  // Above the cockpit (100000).
+  z-index: 100010;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border: 1px solid rgba(255, 190, 90, 0.75);
+  border-radius: 8px;
+  background: rgba(20, 14, 6, 0.86);
+  color: #ffd79a;
+  box-shadow: 0 0 14px rgba(255, 170, 60, 0.3);
+  font: 700 13px / 1.1 var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    opacity 0.8s ease,
+    color 0.4s ease,
+    border-color 0.4s ease,
+    background 0.4s ease,
+    box-shadow 0.4s ease;
+  animation: arrival-notice-in 0.35s ease-out;
+
+  &.is-approaching {
+    animation:
+      arrival-notice-in 0.35s ease-out,
+      arrival-notice-pulse 1.6s ease-in-out 0.35s infinite;
+  }
+
+  &.is-arrived,
+  &.is-leaving {
+    border-color: rgba(110, 230, 255, 0.8);
+    background: rgba(6, 22, 32, 0.88);
+    color: #bdf3ff;
+    box-shadow: 0 0 16px rgba(80, 210, 255, 0.35);
+  }
+
+  &.is-leaving {
+    opacity: 0;
+  }
+}
+
+.arrival-notice__lamp {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffb347;
+  box-shadow: 0 0 8px #ffb347;
+  transition:
+    background 0.4s ease,
+    box-shadow 0.4s ease;
+
+  .arrival-notice.is-arrived &,
+  .arrival-notice.is-leaving & {
+    background: #6ee6ff;
+    box-shadow: 0 0 8px #6ee6ff;
+  }
+}
+
+@keyframes arrival-notice-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes arrival-notice-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 14px rgba(255, 170, 60, 0.3);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 22px rgba(255, 170, 60, 0.55);
+  }
+}
+
+// Reduced motion: no slide-in, no pulse; the color change still says it arrived.
+@media (prefers-reduced-motion: reduce) {
+  .arrival-notice,
+  .arrival-notice.is-approaching {
+    animation: none;
+  }
+}
