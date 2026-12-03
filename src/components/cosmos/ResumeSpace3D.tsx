@@ -177,7 +177,7 @@ import CockpitView, { type CockpitStage } from "./cockpit/CockpitView";
 import type { HoloBody } from "./cockpit/CockpitHoloMap";
 import CockpitTargeting from "./cockpit/CockpitTargeting";
 import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
-import "./cockpit/CockpitButton.scss";
+import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
@@ -22625,25 +22625,13 @@ export default function ResumeSpace3D({
           {arrivalNotice && <ArrivalNotice notice={arrivalNotice} />}
           {!isLoading && sceneReady && (
             // HD-16: the cockpit from anywhere it can be (also the C key).
-            <button
-              type="button"
-              className="cosmos-cockpit-button"
-              disabled={!!cockpitBlockedBy}
-              title={
-                cockpitBlockedBy
-                  ? cockpitBlockedBy === "loading"
-                    ? "Cockpit view: available once the universe has loaded"
-                    : cockpitBlockedBy === "this destination"
-                      ? "Cockpit view isn't available right now"
-                      : `Cockpit view isn't available while exploring ${cockpitBlockedBy}`
-                  : "Cockpit view (C)"
-              }
-              onClick={() => enterCockpitRef.current?.("button")}
-              onMouseDown={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-            >
-              Cockpit view
-            </button>
+            // HD-18: the same button leaves it, in the same place.
+            <CockpitToggleButton
+              stage={cockpitStage}
+              blockedBy={cockpitBlockedBy}
+              onEnter={() => enterCockpitRef.current?.("button")}
+              onLeave={() => leaveCockpitRef.current?.("user")}
+            />
           )}
           {!isLoading &&
             orbitPhase === "orbiting" &&

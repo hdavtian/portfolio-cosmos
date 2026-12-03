@@ -566,25 +566,9 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
-.cockpit-button {
-  padding: 8px 16px;
-  border: 1px solid rgba(90, 210, 255, 0.55);
-  border-radius: 3px;
-  background: rgba(3, 12, 20, 0.78);
-  color: #bfefff;
-  font: 700 14px $hud;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  cursor: pointer;
-  backdrop-filter: blur(4px);
-
-  &:hover {
-    background: rgba(90, 210, 255, 0.2);
-  }
-}
-
+// HD-18: Leave cockpit is the universe's cockpit button (top right); the
+// company's name stays on the left, clear of it.
 .cockpit-bar__company {
-  margin-left: auto;
   padding: 6px 12px;
   background: rgba(3, 12, 20, 0.6);
   font-size: 14px;
