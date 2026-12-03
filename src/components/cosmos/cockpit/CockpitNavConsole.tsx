@@ -102,7 +102,7 @@ const CockpitNavConsole: React.FC<Props> = ({
 
   return (
     <div
-      className="cockpit-screen cockpit-screen--on cockpit-screen--running cockpit-nav"
+      className={`cockpit-screen cockpit-screen--on cockpit-screen--running cockpit-nav${active ? " cockpit-nav--active" : ""}`}
       style={style}
     >
       <header className="cockpit-nav__header">
