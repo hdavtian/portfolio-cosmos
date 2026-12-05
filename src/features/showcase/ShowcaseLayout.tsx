@@ -7,6 +7,7 @@ import { isCinematicStill, subscribeCinematicLaunch } from "../../app/cinematic/
 import { AtmosphereBackdrop } from "./components/AtmosphereBackdrop";
 import { SceneStage } from "./components/SceneStage";
 import { NavHint, type NavHintId } from "./components/NavHint";
+import { AwwwardsBadge } from "./components/AwwwardsBadge";
 import { useReleaseQuery, useTechStackQuery } from "../../lib/query/contentQueries";
 import type { SceneJob } from "./scenes/types";
 import { BackdropTintContext } from "./lib/backdropTint";
@@ -241,6 +242,7 @@ export function ShowcaseLayout() {
         <main id="showcase-main" className="showcase__main">
           <Outlet />
         </main>
+        <AwwwardsBadge />
         <FilmHost />
       </div>
     </BackdropTintContext.Provider>
