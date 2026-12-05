@@ -138,11 +138,9 @@ function ShowcaseFooter() {
   return (
     <footer className="showcase-footer">
       <p className="showcase-footer__line">
-        <span>Harma Davtian</span>
+        <Link to="/">harmadavtian.com</Link>
         <span aria-hidden="true">|</span>
         <span>{year}</span>
-        <span aria-hidden="true">|</span>
-        <Link to="/">harmadavtian.com</Link>
       </p>
       <nav className="showcase-footer__links" aria-label="Footer">
         {/* NavLink marks the page you are on (aria-current), styled in showcase.css. */}
