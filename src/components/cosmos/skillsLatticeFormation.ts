@@ -19,6 +19,8 @@ export const LATTICE_FORM = {
   childClusterStaggerMs: 110,
   childStaggerMs: 28,
   childDurationMs: 460,
+  /** The ring's closing link, drawn once every core has formed. */
+  ringCloseMs: 700,
   coreSparks: 12,
   childSparks: 3,
   coreSparkRadius: 24,
@@ -34,6 +36,8 @@ export type LatticeFormationSlot = { formAtMs: number; formForMs: number };
  */
 export function latticeFormationSchedule(branchSizes: number[]): {
   cores: LatticeFormationSlot[];
+  /** Ring link i (core i to core i+1) draws itself while core i+1 forms; the last closes the ring. */
+  ring: LatticeFormationSlot[];
   children: LatticeFormationSlot[][];
   endMs: number;
 } {
@@ -46,8 +50,17 @@ export function latticeFormationSchedule(branchSizes: number[]): {
     branchSizes.length > 0
       ? (branchSizes.length - 1) * f.coreStaggerMs + f.coreDurationMs
       : 0;
+  const n = branchSizes.length;
+  const ring = cores.map((_, i) =>
+    i < n - 1
+      ? {
+          formAtMs: cores[i + 1].formAtMs + f.coreDurationMs * 0.2,
+          formForMs: f.coreDurationMs * 0.8,
+        }
+      : { formAtMs: coresDoneMs, formForMs: f.ringCloseMs },
+  );
   const childStart = coresDoneMs + f.childPhaseGapMs;
-  let endMs = coresDoneMs;
+  let endMs = n > 0 ? coresDoneMs + f.ringCloseMs : 0;
   const children = branchSizes.map((size, k) =>
     Array.from({ length: size }, (_, j) => {
       const slot = {
@@ -58,7 +71,7 @@ export function latticeFormationSchedule(branchSizes: number[]): {
       return slot;
     }),
   );
-  return { cores, children, endMs };
+  return { cores, ring, children, endMs };
 }
 
 /** 0 before a node starts forming, 1 once it has formed. */
@@ -74,6 +87,30 @@ export const formationBody = (f: number): number =>
 
 /** A core's name appears as the core forms. */
 export const CORE_LABEL_AT = 0.75;
+
+/**
+ * Draws a set of line segments partway: segment k runs from its start toward
+ * its end by `progressOf(k)` (eased). `full` holds the finished positions.
+ */
+export function growLineSegments(
+  geometry: THREE.BufferGeometry,
+  full: Float32Array,
+  progressOf: (segment: number) => number,
+): void {
+  const attr = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const out = attr.array as Float32Array;
+  const segments = full.length / 6;
+  for (let k = 0; k < segments; k += 1) {
+    const p = progressOf(k);
+    const e = p * p * (3 - 2 * p);
+    const o = k * 6;
+    for (let c = 0; c < 3; c += 1) {
+      out[o + c] = full[o + c];
+      out[o + 3 + c] = full[o + c] + (full[o + 3 + c] - full[o + c]) * e;
+    }
+  }
+  attr.needsUpdate = true;
+}
 
 export type LatticeSparks = {
   points: THREE.Points;

@@ -86,6 +86,7 @@ import {
   createLatticeSparks,
   formationBody,
   formationProgress,
+  growLineSegments,
   latticeFormationSchedule,
   updateLatticeSparks,
   type LatticeFormationSlot,
@@ -1938,6 +1939,10 @@ type SkillsLatticeLineGroup = {
   category?: string;
   /** Per link, in the order written: when it may be drawn. */
   formations: LatticeFormationSlot[];
+  /** Ring only: finished positions; the links draw themselves while building. */
+  growFull?: Float32Array;
+  /** Whether the finished positions are currently in the geometry. */
+  grownWhole?: boolean;
 };
 
 type SkillsLatticeArcRecord = {
@@ -13162,7 +13167,18 @@ export default function ResumeSpace3D({
           // While building, draw only the links whose nodes have formed
           // (they were written in formation order).
           const lineGeom = (group.object as THREE.LineSegments).geometry;
-          if (building) {
+          if (group.growFull) {
+            // Ring links draw themselves from core to core.
+            if (building) {
+              growLineSegments(lineGeom, group.growFull, (k) =>
+                progressOf(group.formations[k]),
+              );
+              group.grownWhole = false;
+            } else if (!group.grownWhole) {
+              growLineSegments(lineGeom, group.growFull, () => 1);
+              group.grownWhole = true;
+            }
+          } else if (building) {
             let shown = 0;
             while (
               shown < group.formations.length &&
@@ -19165,8 +19181,9 @@ export default function ResumeSpace3D({
     const formationPlan = latticeFormationSchedule(categoryEntries.map(countBeneath));
     skillsLatticeFormationRef.current.endMs = formationPlan.endMs;
 
-    // Category ring links. Link i joins core i to core i+1 and shows once the
-    // later of the two has formed (the last link closes the ring).
+    // Category ring links. Link i joins core i to core i+1 and draws itself
+    // toward core i+1 as that core forms; the last closes the ring once every
+    // core is in. Packets ride a link once it has finished drawing.
     const ringFormations: LatticeFormationSlot[] = [];
     {
       const linePoints: number[] = [];
@@ -19174,7 +19191,7 @@ export default function ResumeSpace3D({
         const nextIdx = (i + 1) % categoryPositions.length;
         const next = categoryPositions[nextIdx];
         linePoints.push(pos.x, pos.y, pos.z, next.x, next.y, next.z);
-        const formation = formationPlan.cores[Math.max(i, nextIdx)];
+        const formation = formationPlan.ring[i];
         ringFormations.push(formation);
         latticeLinkSegments.push({
           from: pos.clone(),
@@ -19203,6 +19220,8 @@ export default function ResumeSpace3D({
         material: ringMat,
         kind: "ring",
         formations: ringFormations,
+        growFull: new Float32Array(linePoints),
+        grownWhole: true,
       });
       skillsLatticeRoot.add(lines);
     }
