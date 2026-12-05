@@ -40,7 +40,7 @@ export function ShowcaseCreditsPage() {
 
   if (isPending || isError) {
     return (
-      <div className="showcase-credits">
+      <div className="showcase-resume">
         <p className="showcase-label">{isPending ? "Loading credits…" : "The credits could not be loaded. Refresh to try again."}</p>
       </div>
     );
@@ -54,45 +54,51 @@ export function ShowcaseCreditsPage() {
   // An address for a category that is gone, or empty, falls back to the first.
   if (!current) return <Navigate to="/credits" replace />;
 
+  // Laid out as the resume is, on its classes: the title and the categories in
+  // the sticky left column, the chosen category on the veil beside them.
   return (
-    <div className="showcase-credits">
-      <h1 className="showcase-credits__title">Credits</h1>
+    <article className="showcase-resume showcase-credits">
+      <header className="showcase-resume__intro">
+        <Link to="/" className="showcase-back showcase-resume__back">
+          <span className="showcase-back__arrow" aria-hidden="true" />
+          Back
+        </Link>
+        <h1 className="showcase-resume__name">Credits</h1>
+        <p className="showcase-resume__summary">With thanks to the people and projects whose work this site is built on.</p>
 
-      <div className="showcase-credits__body">
-        <nav className="showcase-credits__categories" aria-label="Credit categories">
-          <ul>
-            {sections.map(({ category }) => (
-              <li key={category.slug}>
-                <Link
-                  to={`/credits/${category.slug}`}
-                  aria-current={category.slug === current.category.slug ? "page" : undefined}
-                >
-                  {category.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
+        <nav className="showcase-resume__jump showcase-credits__categories" aria-label="Credit categories">
+          {sections.map(({ category }) => (
+            <Link
+              key={category.slug}
+              to={`/credits/${category.slug}`}
+              aria-current={category.slug === current.category.slug ? "page" : undefined}
+            >
+              {category.name}
+            </Link>
+          ))}
         </nav>
+      </header>
 
-        <section className="showcase-credits__panel" aria-labelledby="credits-category">
-          <h2 id="credits-category" className="showcase-credits__category">
+      <section className="showcase-resume__record" aria-labelledby="credits-category">
+        <div>
+          <h2 id="credits-category" className="showcase-label showcase-resume__heading">
             {current.category.name}
           </h2>
-          <ul className="showcase-credits__list">
+          <ul className="showcase-resume__jobs">
             {current.items.map((credit) => {
               const image = credit.mediaId ? mediaUrl(data, credit.mediaId) : "";
               const alt = credit.mediaId ? (data.media[credit.mediaId]?.altText ?? "") : "";
               const description = cleanCommentHtml(credit.description);
               return (
-                <li key={credit.slug} className={`showcase-credits__item${image ? " has-image" : ""}`}>
+                <li key={credit.slug} className={`showcase-resume__job showcase-credits__item${image ? " has-image" : ""}`}>
                   {image ? <img className="showcase-credits__image" src={image} alt={alt} loading="lazy" /> : null}
                   <div className="showcase-credits__text">
-                    <h3 className="showcase-credits__name">{credit.title}</h3>
+                    <h3 className="showcase-resume__company">{credit.title}</h3>
                     {description ? (
                       <div className="showcase-credits__description" dangerouslySetInnerHTML={{ __html: description }} />
                     ) : null}
                     {credit.url ? (
-                      <a className="showcase-credits__link" href={credit.url} target="_blank" rel="noopener noreferrer">
+                      <a className="showcase-resume__link showcase-credits__link" href={credit.url} target="_blank" rel="noopener noreferrer">
                         {credit.linkLabel || credit.url}
                       </a>
                     ) : null}
@@ -101,8 +107,8 @@ export function ShowcaseCreditsPage() {
               );
             })}
           </ul>
-        </section>
-      </div>
-    </div>
+        </div>
+      </section>
+    </article>
   );
 }
