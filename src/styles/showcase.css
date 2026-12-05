@@ -1689,6 +1689,15 @@ html.is-scene-dragging * {
   color: #d4a845;
 }
 
+/* On the resume and credits pages, whose left column stays put, the name
+   and place stay put above it. Wide screens only: under 900px the column
+   scrolls and the masthead with it. */
+@media (min-width: 901px) {
+  .showcase-masthead.is-pinned {
+    position: fixed;
+  }
+}
+
 .showcase-masthead__name a {
   color: inherit;
   text-decoration: none;
