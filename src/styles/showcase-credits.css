@@ -6,10 +6,10 @@
   display: grid;
   align-content: start;
   gap: clamp(24px, 4vh, 44px);
-  min-height: 70vh;
   padding-inline: var(--showcase-gutter);
   padding-inline-end: calc(var(--showcase-gutter) + 260px);
-  padding-block: calc(var(--showcase-gutter) + 36px) 12vh;
+  /* The footer follows, so only a little room below. */
+  padding-block: calc(var(--showcase-gutter) + 36px) clamp(24px, 4vh, 48px);
 }
 
 .showcase-credits__title {
