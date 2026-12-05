@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { mediaUrl } from "../../../lib/api/release";
+import { trackEvent } from "../../../lib/analytics";
 import { useReleaseQuery } from "../../../lib/query/contentQueries";
 import { useBackdropTint } from "../lib/backdropTint";
 import { cleanCommentHtml } from "../lib/commentHtml";
@@ -98,7 +99,19 @@ export function ShowcaseCreditsPage() {
                       <div className="showcase-credits__description" dangerouslySetInnerHTML={{ __html: description }} />
                     ) : null}
                     {credit.url ? (
-                      <a className="showcase-resume__link showcase-credits__link" href={credit.url} target="_blank" rel="noopener noreferrer">
+                      <a
+                        className="showcase-resume__link showcase-credits__link"
+                        href={credit.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() =>
+                          trackEvent("showcase_credit_link_click", {
+                            credit: credit.slug,
+                            category: credit.categorySlug,
+                            url: credit.url,
+                          })
+                        }
+                      >
                         {credit.linkLabel || credit.url}
                       </a>
                     ) : null}

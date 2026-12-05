@@ -62,7 +62,10 @@ function ShowcaseNav() {
           the feature cards on the home page do that now. */}
       <nav className="showcase-pills" aria-label="Site">
         {/* `end`: Home is current only on the index, not on every route under it. */}
-        <NavLink to="/" end className={pillClass("/")} aria-busy={pending === "/"} onClick={() => setPending("/")}>
+        <NavLink to="/" end className={pillClass("/")} aria-busy={pending === "/"} onClick={() => {
+            trackEvent("showcase_nav_click", { target: "home" });
+            setPending("/");
+          }}>
           Home
         </NavLink>
         {/* An ordinary link: the address changes on the click, and the loader
@@ -77,7 +80,7 @@ function ShowcaseNav() {
           onMouseEnter={prefetchCinematic}
           onFocus={prefetchCinematic}
           onClick={() => {
-            trackEvent("nav_click", { target: "universe" });
+            trackEvent("showcase_nav_click", { target: "universe" });
             // Already cached if it was prefetched on hover, so this resolves
             // exactly when the chunk is ready to render.
             setPending(CINEMATIC_PATH);
@@ -91,7 +94,7 @@ function ShowcaseNav() {
           className={pillClass(FILM_PATH)}
           aria-busy={pending === FILM_PATH}
           onClick={() => {
-            trackEvent("nav_click", { target: "tech-progression" });
+            trackEvent("showcase_nav_click", { target: "tech-progression" });
             setPending(FILM_PATH);
           }}
         >
@@ -114,7 +117,15 @@ function ShowcaseFooter() {
   // Credits shows only once the published content has some (HD-24).
   const hasCredits = useReleaseQuery(selectHasCredits).data === true;
   return (
-    <footer className="showcase-footer">
+    // One listener for every link in the footer: which address, from which
+    // page. Capture, so it runs before the link navigates and changes "from".
+    <footer
+      className="showcase-footer"
+      onClickCapture={(event) => {
+        const link = (event.target as HTMLElement).closest("a");
+        if (link) trackEvent("showcase_footer_click", { target: link.getAttribute("href"), from: window.location.pathname });
+      }}
+    >
       <p className="showcase-footer__line">
         <Link to="/">harmadavtian.com</Link>
         <span aria-hidden="true">|</span>
@@ -165,7 +176,11 @@ function ShowcaseMasthead({
       <Name className="showcase-masthead__name">
         {/* The label keeps the name whole for screen readers; the colored
             initials split it into spans. */}
-        <Link to="/" aria-label={`${name}, home`}>
+        <Link
+          to="/"
+          aria-label={`${name}, home`}
+          onClick={() => trackEvent("showcase_masthead_home_click", { from: window.location.pathname })}
+        >
           <SourceMarkedName name={name} />
         </Link>
       </Name>
