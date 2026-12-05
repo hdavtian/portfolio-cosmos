@@ -1,32 +1,21 @@
-/* The Credits page (HD-24): one centered column, like a film's closing
-   credits. Category headings in small mono capitals, names large beneath. */
+/* The Credits page (HD-24): the title on the left edge, the categories in a
+   left column, and the chosen category's credits beside them. Same gutters as
+   the resume, clear of the scene switcher in the bottom-right corner. */
 
 .showcase-credits {
   display: grid;
-  justify-items: center;
-  gap: clamp(56px, 9vh, 110px);
-  max-width: 720px;
-  margin-inline: auto;
-  margin-block: calc(var(--showcase-gutter) + 72px) 30vh;
-  padding: clamp(40px, 7vh, 80px) clamp(20px, 3vw, 44px) clamp(56px, 10vh, 120px);
-  text-align: center;
-  /* The same soft veil as the resume's record, so the names stay readable
-     over the scenes behind. */
-  background: rgba(10, 12, 16, 0.58);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(244, 241, 236, 0.1);
-}
-
-.showcase-credits__head {
-  display: grid;
-  gap: 14px;
+  align-content: start;
+  gap: clamp(24px, 4vh, 44px);
+  min-height: 70vh;
+  padding-inline: var(--showcase-gutter);
+  padding-inline-end: calc(var(--showcase-gutter) + 260px);
+  padding-block: calc(var(--showcase-gutter) + 36px) 12vh;
 }
 
 .showcase-credits__title {
   margin: 0;
   font-family: var(--showcase-display);
-  font-size: clamp(56px, 9vw, 120px);
+  font-size: clamp(28px, 4.5vw, 60px);
   font-weight: 700;
   line-height: 0.9;
   letter-spacing: 0.01em;
@@ -34,11 +23,73 @@
   color: var(--showcase-ink);
 }
 
-.showcase-credits__section {
+.showcase-credits__body {
   display: grid;
-  justify-items: center;
-  gap: 34px;
-  width: 100%;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 56px);
+  align-items: start;
+}
+
+/* ---------- Category column ---------- */
+
+.showcase-credits__categories {
+  position: sticky;
+  top: calc(var(--showcase-gutter) + 56px);
+}
+
+.showcase-credits__categories ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.showcase-credits__categories a {
+  display: block;
+  padding: 10px 14px;
+  border-left: 2px solid transparent;
+  font-family: var(--showcase-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--showcase-ink-quiet);
+  text-decoration: none;
+  background: rgba(10, 12, 16, 0.42);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.showcase-credits__categories a:hover {
+  color: var(--showcase-ink);
+  background: rgba(10, 12, 16, 0.62);
+}
+
+.showcase-credits__categories a[aria-current="page"] {
+  color: var(--showcase-ink);
+  border-left-color: var(--showcase-ink);
+  background: rgba(10, 12, 16, 0.72);
+}
+
+.showcase-credits__categories a:focus-visible {
+  outline: 2px solid var(--showcase-ink);
+  outline-offset: 2px;
+}
+
+/* ---------- The chosen category ---------- */
+
+/* The same soft veil as the resume's record, so the text stays readable
+   over the scenes behind. */
+.showcase-credits__panel {
+  display: grid;
+  gap: 28px;
+  max-width: 860px;
+  padding: clamp(24px, 4vh, 40px) clamp(20px, 3vw, 40px);
+  background: rgba(10, 12, 16, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(244, 241, 236, 0.1);
 }
 
 .showcase-credits__category {
@@ -53,8 +104,6 @@
 
 .showcase-credits__list {
   display: grid;
-  gap: 44px;
-  width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -62,23 +111,40 @@
 
 .showcase-credits__item {
   display: grid;
-  justify-items: center;
-  gap: 10px;
+  gap: 18px;
+  padding-block: 22px;
+  border-top: 1px solid rgba(244, 241, 236, 0.1);
+}
+
+.showcase-credits__item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.showcase-credits__item.has-image {
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  align-items: start;
 }
 
 .showcase-credits__image {
   display: block;
-  max-width: min(100%, 360px);
-  max-height: 200px;
-  margin-bottom: 6px;
+  width: 100%;
+  max-height: 160px;
   object-fit: contain;
+  object-position: left top;
   border-radius: 4px;
+}
+
+.showcase-credits__text {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 
 .showcase-credits__name {
   margin: 0;
   font-family: var(--showcase-display);
-  font-size: clamp(26px, 3.2vw, 38px);
+  font-size: clamp(22px, 2.2vw, 28px);
   font-weight: 600;
   line-height: 1.05;
   letter-spacing: 0.02em;
@@ -87,8 +153,7 @@
 }
 
 .showcase-credits__description {
-  max-width: 560px;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--showcase-ink-quiet);
 }
@@ -103,10 +168,8 @@
 
 .showcase-credits__description ul,
 .showcase-credits__description ol {
-  display: inline-block;
   margin: 0.4em 0;
   padding-left: 1.2em;
-  text-align: left;
 }
 
 .showcase-credits__description a,
@@ -123,12 +186,47 @@
 }
 
 .showcase-credits__link {
+  justify-self: start;
   font-family: var(--showcase-mono);
   font-size: 12px;
   letter-spacing: 0.04em;
   overflow-wrap: anywhere;
 }
 
-.showcase-credits__end {
-  margin-top: 8vh;
+/* ---------- Narrow screens ---------- */
+
+/* The categories become a row of tabs above the credits, and the switcher
+   no longer needs the right-hand space. */
+@media (max-width: 899px) {
+  .showcase-credits {
+    padding-inline-end: var(--showcase-gutter);
+    padding-top: calc(var(--showcase-gutter) + 64px);
+  }
+
+  .showcase-credits__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .showcase-credits__categories {
+    position: static;
+  }
+
+  .showcase-credits__categories ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .showcase-credits__categories a {
+    border-left: 0;
+    border-bottom: 2px solid transparent;
+  }
+
+  .showcase-credits__categories a[aria-current="page"] {
+    border-bottom-color: var(--showcase-ink);
+  }
+
+  .showcase-credits__item.has-image {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

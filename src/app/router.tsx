@@ -84,6 +84,7 @@ const routes: RouteObject[] = [
           { path: "resume/download", element: <LazyRoute><ShowcaseResumeDownloadPage /></LazyRoute> },
           // HD-24: the sites, models, images and sounds the site draws on.
           { path: "credits", element: <LazyRoute><ShowcaseCreditsPage /></LazyRoute> },
+          { path: "credits/:category", element: <LazyRoute><ShowcaseCreditsPage /></LazyRoute> },
           // The skills film, under the site nav; rendered by FilmHost in the layout.
           { path: "progression", element: null },
           // The old address, kept for links already out there.
