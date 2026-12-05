@@ -7,6 +7,7 @@ import { PeekTitle } from "./PeekTitle";
 import { createFlyby, type PassKind } from "../lib/flyby";
 import { PEEK_TONES, PEEK_TRANSITIONS, runPeekEnding, runPeekTransition, shuffled, type CancelTransition } from "../lib/peekTransitions";
 import { trackEvent } from "../../../lib/analytics";
+import { TourDurationBar } from "../../../components/ui/TourDurationBar";
 import { EMPTY_PORTFOLIO, type SceneData, type SceneJob, type ScenePortfolio, type ShowcaseScene } from "../scenes/types";
 
 interface SceneStageProps {
@@ -938,9 +939,7 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
       ) : null}
 
       {activeId && autoTour && !paused && peekPhase !== "boom" ? (
-        <div className="showcase-duration" aria-hidden="true">
-          <div ref={barRef} className={`showcase-duration__fill${peekPhase === "preview" ? " is-peek" : ""}`} />
-        </div>
+        <TourDurationBar ref={barRef} peek={peekPhase === "preview"} />
       ) : null}
 
       <aside className="showcase-scene-panel" aria-label="Universe scenes" hidden={!showPanel}>
