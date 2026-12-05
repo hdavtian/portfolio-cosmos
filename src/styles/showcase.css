@@ -591,135 +591,6 @@ html.is-scene-dragging * {
   .showcase-scene-goto { animation: none; }
 }
 
-/* Gateway into the full Three.js experience: under the site buttons, top right. */
-.showcase-gateway {
-  position: relative;
-  width: 100%;
-  box-sizing: border-box;
-  display: grid;
-  justify-items: start;
-  gap: 4px;
-  padding: 10px 14px 12px;
-  text-align: left;
-  font-family: var(--showcase-mono);
-  color: #bdefff;
-  /* Ribbed panel: fine lines behind a hairline frame. */
-  background:
-    repeating-linear-gradient(
-      180deg,
-      rgba(140, 230, 255, 0.07) 0 1px,
-      transparent 1px 4px
-    ),
-    linear-gradient(180deg, rgba(6, 18, 26, 0.72), rgba(6, 16, 24, 0.5));
-  border: 1px solid rgba(140, 230, 255, 0.35);
-  box-shadow: inset 0 0 0 1px rgba(6, 18, 26, 0.6), 0 10px 26px rgba(0, 0, 0, 0.35);
-  text-decoration: none;
-  cursor: pointer;
-  /* A plain fade. It used to flicker in on stepped keyframes -- a hologram
-     switching on -- but on a page that is also busy, a panel blinking under the
-     pointer reads as the site struggling rather than as an effect. */
-  animation: showcase-gateway-in 180ms ease both;
-  transition: border-color 200ms ease, background 200ms ease, color 200ms ease;
-}
-
-/* A plain hint: read, not clicked. */
-.showcase-gateway--hint {
-  cursor: default;
-}
-
-/* The whole panel is the link; hover only changes colour. */
-.showcase-gateway:hover,
-.showcase-gateway:focus-visible {
-  border-color: #dff8ff;
-  background:
-    repeating-linear-gradient(180deg, rgba(140, 230, 255, 0.12) 0 1px, transparent 1px 4px),
-    linear-gradient(180deg, rgba(10, 30, 42, 0.85), rgba(8, 22, 32, 0.62));
-  color: #eafbff;
-}
-
-.showcase-gateway:focus-visible {
-  outline: 2px solid #dff8ff;
-  outline-offset: 3px;
-}
-
-.showcase-gateway:hover .showcase-gateway__eyebrow,
-.showcase-gateway:hover .showcase-gateway__note {
-  color: rgba(223, 248, 255, 0.9);
-}
-
-@keyframes showcase-gateway-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.showcase-gateway__eyebrow,
-.showcase-gateway__note {
-  display: block;
-  margin: 0;
-  transition: color 200ms ease;
-  max-width: 60ch;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(189, 239, 255, 0.7);
-}
-
-.showcase-gateway__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  width: fit-content;
-  font-family: var(--showcase-display);
-  font-weight: 800;
-  font-size: 22px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  text-decoration: none;
-  /* One line always: the arrow grows on hover, which used to wrap the label. */
-  white-space: nowrap;
-  /* The hologram the project titles wear on hover: cyan with scanlines. */
-  color: transparent;
-  background-image:
-    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0 1px, transparent 1px 3px),
-    linear-gradient(180deg, #e8fbff 0%, #9fe4ff 55%, #6fd0ff 100%);
-  background-size: 100% 3px, 100% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  filter: drop-shadow(0 0 10px rgba(110, 215, 255, 0.55)) drop-shadow(0 0 2px rgba(190, 240, 255, 0.8));
-  animation:
-    showcase-holo-scan 0.9s linear infinite,
-    showcase-holo-flicker 1.7s steps(1) infinite;
-}
-
-.showcase-gateway__arrow {
-  position: relative;
-  width: 26px;
-  height: 1px;
-  /* The title's text is transparent (hologram), so the arrow needs its own colour. */
-  background: #dff8ff;
-}
-
-.showcase-gateway__arrow::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  top: -3px;
-  width: 7px;
-  height: 7px;
-  border-top: 1px solid currentColor;
-  border-right: 1px solid currentColor;
-  transform: rotate(45deg);
-}
-
-.showcase-gateway:hover .showcase-gateway__link {
-  color: #ffffff;
-  text-shadow: 0 0 16px rgba(110, 215, 255, 0.8);
-}
-
 /* ---------- Shared pieces ---------- */
 
 .showcase__main {
@@ -756,23 +627,6 @@ html.is-scene-dragging * {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
-}
-
-/* The hint panel hangs under the nav and spans it: from the left of Home to
-   the right of Tech Progression. A bridge of empty space above it keeps the hint open
-   while the pointer travels down from a pill. */
-.showcase-nav-hint {
-  position: fixed;
-  top: calc(var(--showcase-gutter) + 30px);
-  right: var(--showcase-gutter);
-  z-index: 5;
-  width: var(--showcase-nav-width, auto);
-  min-width: 320px;
-  padding-top: 12px;
-}
-
-.showcase-nav-hint:empty {
-  pointer-events: none;
 }
 
 .showcase-pill {
@@ -832,13 +686,13 @@ html.is-scene-dragging * {
   animation: showcase-pill-ribs 700ms linear infinite;
 }
 
-/* Lit (hovered or current), the plate is clear, so the lines take the panel's
-   own color instead of reading as dark scratches on nothing. */
+/* Lit (hovered or current), the plate is clear, so the lines are the
+   plate's gold instead of reading as dark scratches on nothing. */
 .showcase-pill.is-busy:hover::before,
 .showcase-pill.is-busy.active::before {
   background-image: repeating-linear-gradient(
     180deg,
-    rgba(140, 230, 255, 0.5) 0 1px,
+    rgba(255, 204, 46, 0.5) 0 1px,
     transparent 1px 4px
   );
 }
@@ -1130,6 +984,147 @@ html.is-scene-dragging * {
 .showcase-index__work {
   position: relative;
   z-index: 1;
+}
+
+/* HD-25: the universe and the film, two cards side by side above the
+   filters, as wide as the filters. Each is a still over a short pitch on the
+   same veil as the resume's record. */
+.showcase-features {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(12px, 1.6vw, 24px);
+  max-width: 980px;
+  margin: 0 0 clamp(20px, 4vh, 44px);
+  padding: 0;
+  list-style: none;
+}
+
+.showcase-feature {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+  overflow: hidden;
+  color: var(--showcase-ink);
+  text-decoration: none;
+  background: rgba(10, 12, 16, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(244, 241, 236, 0.14);
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.showcase-feature__image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 7;
+  object-fit: cover;
+  transition: transform 400ms ease, filter 400ms ease;
+  filter: saturate(0.9) brightness(0.9);
+}
+
+.showcase-feature__text {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: clamp(14px, 1.6vw, 22px);
+}
+
+.showcase-feature__eyebrow {
+  font-family: var(--showcase-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--showcase-ink-quiet);
+}
+
+.showcase-feature__title {
+  font-family: var(--showcase-display);
+  font-weight: 900;
+  font-size: clamp(1.5rem, 2.4vw, 2.4rem);
+  line-height: 0.9;
+  text-transform: uppercase;
+  transition: color 160ms ease;
+}
+
+.showcase-feature__note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--showcase-ink-quiet);
+}
+
+.showcase-feature__cta {
+  margin-top: 4px;
+  font-family: var(--showcase-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffcc2e;
+}
+
+.showcase-feature:hover,
+.showcase-feature:focus-visible {
+  border-color: rgba(255, 204, 46, 0.7);
+  background: rgba(10, 12, 16, 0.72);
+}
+
+.showcase-feature:hover .showcase-feature__image,
+.showcase-feature:focus-visible .showcase-feature__image {
+  transform: scale(1.03);
+  filter: none;
+}
+
+.showcase-feature:hover .showcase-feature__title,
+.showcase-feature:focus-visible .showcase-feature__title {
+  color: #ffcc2e;
+}
+
+.showcase-feature:focus-visible {
+  outline: 2px solid #ffcc2e;
+  outline-offset: 2px;
+}
+
+/* Phones: stacked, each card a compact row (still left, text right), so
+   the two together leave room for the projects on the first screen. */
+@media (max-width: 560px) {
+  .showcase-features {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .showcase-feature {
+    grid-template-rows: none;
+    grid-template-columns: 38% minmax(0, 1fr);
+  }
+
+  .showcase-feature__image {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .showcase-feature__text {
+    gap: 5px;
+    padding: 12px;
+  }
+
+  .showcase-feature__title {
+    font-size: 1.35rem;
+  }
+
+  .showcase-feature__note {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase-feature__image {
+    transition: none;
+  }
+
+  .showcase-feature:hover .showcase-feature__image,
+  .showcase-feature:focus-visible .showcase-feature__image {
+    transform: none;
+  }
 }
 
 .showcase-list__title {
@@ -3148,12 +3143,8 @@ html.is-cinematic-loading .film-host {
   pointer-events: none;
 }
 
-html.is-cinematic-loading .showcase-gateway {
-  animation: showcase-launch-switch 620ms steps(1) both;
-  pointer-events: none;
-}
-
 html.is-cinematic-loading .showcase-masthead,
+html.is-cinematic-loading .showcase-features,
 html.is-cinematic-loading .showcase-filters,
 html.is-cinematic-loading .showcase-list,
 html.is-cinematic-loading .showcase-pills,
@@ -3165,7 +3156,7 @@ html.is-cinematic-ready .showcase-masthead,
 html.is-cinematic-ready .showcase-filters,
 html.is-cinematic-ready .showcase-list,
 html.is-cinematic-ready .showcase-pills,
-html.is-cinematic-ready .showcase-gateway,
+html.is-cinematic-ready .showcase-features,
 html.is-cinematic-ready .showcase-project,
 html.is-cinematic-ready .showcase-resume,
 html.is-cinematic-ready .showcase-scenes,
@@ -3192,15 +3183,6 @@ html.is-cinematic-ready .film-host {
   0% { opacity: 1; filter: none; }
   30% { opacity: 0.85; filter: blur(1px); }
   100% { opacity: 0; filter: blur(8px); }
-}
-
-@keyframes showcase-launch-switch {
-  0% { opacity: 1; }
-  10% { opacity: 0.2; }
-  16% { opacity: 1; }
-  26% { opacity: 0.1; }
-  34% { opacity: 1; }
-  100% { opacity: 0.45; }
 }
 
 /* ---------- Narrow screens ---------- */
@@ -3273,7 +3255,6 @@ html.is-cinematic-ready .film-host {
   .showcase-scene-switcher__loading,
   .showcase-scene-switcher__percent,
   .showcase-scene-switcher__bar::after,
-  .showcase-gateway,
   .showcase-scenes.is-showing,
   .showcase-scenes.is-leaving .showcase-scenes__canvas,
   .showcase-scenes.is-entering .showcase-scenes__canvas {

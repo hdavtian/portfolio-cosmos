@@ -13,6 +13,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { HoloImage } from "../components/HoloImage";
+import { FeatureCards } from "../components/FeatureCards";
 import { TechConstellation } from "../components/TechConstellation";
 import { useBackdropTint } from "../lib/backdropTint";
 import {
@@ -404,6 +405,8 @@ export function ShowcaseIndexPage() {
       {/* The name and place at the top left come from ShowcaseLayout, on every page. */}
 
       <section className="showcase-index__work" aria-label="Projects">
+        {/* HD-25: the universe and the film, where visitors look first. */}
+        <FeatureCards />
         <div
           className="showcase-filters"
           role="group"
