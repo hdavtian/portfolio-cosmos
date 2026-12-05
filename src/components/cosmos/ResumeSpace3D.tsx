@@ -637,6 +637,13 @@ const ABOUT_REFORM_DAMPING = 0.86;
 const ABOUT_SPIN_MAX = 0.9;
 const ABOUT_SWARM_DISTANCE_GATE = 28000;
 const SKILLS_LATTICE_ARRIVAL_DIST = 900;
+const SKILLS_LATTICE_AUTO_TOUR_KEY = "hd.skillsLatticeAutoTour";
+/** Auto tour: time on each core, after the camera has arrived. */
+const SKILLS_LATTICE_TOUR_STAY_MS = 8000;
+/** Auto tour: allowance for the camera to fly to the core before the orbit. */
+const SKILLS_LATTICE_TOUR_TRAVEL_MS = 1600;
+/** Auto tour: orbit speed while staying (rad/s), about 30 degrees per stay. */
+const SKILLS_LATTICE_TOUR_ORBIT_RAD_S = 0.065;
 const SKILLS_LATTICE_TONE_MOTIFS_HZ: number[][] = [
   [392.0, 440.0, 349.23, 349.23, 261.63],
   [261.63, 329.63, 392.0, 349.23, 293.66],
@@ -5179,6 +5186,38 @@ export default function ResumeSpace3D({
     endMs: number;
   }>({ state: "done", startedAt: 0, endMs: 0 });
   const [skillsLatticeForming, setSkillsLatticeForming] = useState(false);
+  // Auto tour (HD-20): after the build, visit the cores in a shuffled order,
+  // 8s each with a slow orbit. On by default (off for reduced motion); any
+  // hands-on camera move or node click turns it off. Remembered per visit.
+  const [skillsLatticeAutoTour, setSkillsLatticeAutoTourState] = useState<boolean>(() => {
+    try {
+      const saved = window.sessionStorage.getItem(SKILLS_LATTICE_AUTO_TOUR_KEY);
+      if (saved === "1" || saved === "0") return saved === "1";
+    } catch {
+      // Storage blocked: fall through to the default.
+    }
+    return !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  });
+  const skillsLatticeAutoTourRef = useRef(skillsLatticeAutoTour);
+  const setSkillsLatticeAutoTour = useCallback((on: boolean) => {
+    skillsLatticeAutoTourRef.current = on;
+    skillsLatticeTourRef.current.nextAtMs = 0;
+    setSkillsLatticeAutoTourState(on);
+    try {
+      window.sessionStorage.setItem(SKILLS_LATTICE_AUTO_TOUR_KEY, on ? "1" : "0");
+    } catch {
+      // Not remembered; harmless.
+    }
+  }, []);
+  const skillsLatticeTourRef = useRef<{
+    /** When the next core is visited; 0 = not scheduled yet. */
+    nextAtMs: number;
+    /** Core indices still to visit this round (shuffled). */
+    queue: number[];
+    lastIndex: number;
+    panFromMs: number;
+    panUntilMs: number;
+  }>({ nextAtMs: 0, queue: [], lastIndex: -1, panFromMs: 0, panUntilMs: 0 });
   const skillsLatticeSparksRef = useRef<LatticeSparks | null>(null);
   const skillsLatticePrevStateRef = useRef<{
     followingSpaceship: boolean;
@@ -8700,6 +8739,7 @@ export default function ResumeSpace3D({
       stopOrbitalPortfolioToneSequence();
       entrySeq.active = false;
       entrySeq.skip = false;
+      skillsLatticeTourRef.current.nextAtMs = 0;
       // Leaving mid-build: a later return (in place) shows it whole.
       skillsLatticeFormationRef.current.state = "done";
       setSkillsLatticeForming(false);
@@ -12744,6 +12784,45 @@ export default function ResumeSpace3D({
           formation.state === "running" ? nowMs - formation.startedAt : -1;
         const progressOf = (slot: LatticeFormationSlot) =>
           building ? formationProgress(slot, formElapsedMs) : 1;
+        // Auto tour: once inside and built, visit a core, orbit it slowly,
+        // move on after the stay.
+        const tour = skillsLatticeTourRef.current;
+        const tourControls = sceneRef.current.controls;
+        if (
+          skillsLatticeAutoTourRef.current &&
+          skillsLatticeActiveRef.current &&
+          !entering &&
+          !building &&
+          tourControls
+        ) {
+          if (tour.nextAtMs === 0) tour.nextAtMs = nowMs + 1000;
+          if (nowMs >= tour.nextAtMs) {
+            const cores = skillsLatticeNodesRef.current.filter(
+              (n) => n.nodeType === "category",
+            );
+            if (cores.length > 0) {
+              if (tour.queue.length === 0) {
+                tour.queue = cores.map((_, i) => i);
+                for (let i = tour.queue.length - 1; i > 0; i -= 1) {
+                  const j = Math.floor(Math.random() * (i + 1));
+                  [tour.queue[i], tour.queue[j]] = [tour.queue[j], tour.queue[i]];
+                }
+                // No repeat across the seam between two rounds.
+                if (tour.queue.length > 1 && tour.queue[0] === tour.lastIndex) {
+                  tour.queue.push(tour.queue.shift() as number);
+                }
+              }
+              const index = (tour.queue.shift() as number) % cores.length;
+              tour.lastIndex = index;
+              focusSkillsLatticeNode(cores[index], true);
+              tour.panFromMs = nowMs + SKILLS_LATTICE_TOUR_TRAVEL_MS;
+              tour.panUntilMs = tour.panFromMs + SKILLS_LATTICE_TOUR_STAY_MS;
+              tour.nextAtMs = tour.panUntilMs;
+            }
+          } else if (nowMs >= tour.panFromMs && nowMs < tour.panUntilMs) {
+            tourControls.rotate(dt * SKILLS_LATTICE_TOUR_ORBIT_RAD_S, 0, false);
+          }
+        }
         const selected = skillsLatticeSelectedNodeRef.current;
         const hovered =
           skillsLatticeActiveRef.current && !building
@@ -13261,7 +13340,7 @@ export default function ResumeSpace3D({
         focusPass.dispose();
       }
     };
-  }, [sceneReady, exitSkillsLattice]);
+  }, [sceneReady, exitSkillsLattice, focusSkillsLatticeNode]);
 
   useEffect(() => {
     if (!sceneReady) return;
@@ -13870,6 +13949,7 @@ export default function ResumeSpace3D({
       if (!skillsLatticeActiveRef.current) return;
       const node = pickNodeAtPointer(event.clientX, event.clientY);
       if (!node) return;
+      if (skillsLatticeAutoTourRef.current) setSkillsLatticeAutoTour(false);
       focusSkillsLatticeNode(node, true);
       event.stopPropagation();
     };
@@ -13906,7 +13986,27 @@ export default function ResumeSpace3D({
       if (hoverRaf) cancelAnimationFrame(hoverRaf);
       setHover(null);
     };
-  }, [focusSkillsLatticeNode]);
+  }, [focusSkillsLatticeNode, setSkillsLatticeAutoTour]);
+
+  // Taking the camera by hand (drag, wheel) inside the lattice ends the auto
+  // tour. camera-controls' controlstart is user-only but skips the wheel.
+  useEffect(() => {
+    if (!sceneReady) return;
+    const controls = sceneRef.current.controls;
+    const dom = rendererRef.current?.domElement;
+    if (!controls || !dom) return;
+    const stopTour = () => {
+      if (skillsLatticeActiveRef.current && skillsLatticeAutoTourRef.current) {
+        setSkillsLatticeAutoTour(false);
+      }
+    };
+    controls.addEventListener("controlstart", stopTour);
+    dom.addEventListener("wheel", stopTour, { passive: true });
+    return () => {
+      controls.removeEventListener("controlstart", stopTour);
+      dom.removeEventListener("wheel", stopTour);
+    };
+  }, [sceneReady, setSkillsLatticeAutoTour]);
 
   useEffect(() => {
     return () => {
@@ -24524,7 +24624,10 @@ export default function ResumeSpace3D({
                 }}
               >
                 <button
-                  onClick={goToSkillsLatticeHomeView}
+                  onClick={() => {
+                    if (skillsLatticeAutoTour) setSkillsLatticeAutoTour(false);
+                    goToSkillsLatticeHomeView();
+                  }}
                   disabled={!skillsLatticeHomeViewRef.current}
                   style={{
                     padding: "5px 8px",
@@ -24723,32 +24826,69 @@ export default function ResumeSpace3D({
             />
           )}
 
-          {skillsLatticeForming && (
-            <button
-              type="button"
-              onClick={skipSkillsLatticeFormation}
+          {(skillsLatticeForming || skillsLatticeActive) && (
+            <div
               style={{
                 position: "fixed",
                 left: "50%",
                 bottom: 54,
                 transform: "translateX(-50%)",
                 zIndex: 1116,
-                borderRadius: 8,
-                border: "1px solid rgba(120, 210, 255, 0.48)",
-                background: "rgba(6, 16, 32, 0.82)",
-                color: "#d6efff",
-                padding: "8px 14px",
-                fontFamily: "'Rajdhani', sans-serif",
-                fontSize: 12,
-                fontWeight: 700,
-                letterSpacing: 0.8,
-                textTransform: "uppercase",
-                cursor: "pointer",
-                backdropFilter: "blur(6px)",
+                display: "flex",
+                alignItems: "center",
+                gap: 10,
               }}
             >
-              Skip animation
-            </button>
+              {skillsLatticeForming && (
+                <button
+                  type="button"
+                  onClick={skipSkillsLatticeFormation}
+                  style={{
+                    borderRadius: 8,
+                    border: "1px solid rgba(120, 210, 255, 0.48)",
+                    background: "rgba(6, 16, 32, 0.82)",
+                    color: "#d6efff",
+                    padding: "8px 14px",
+                    fontFamily: "'Rajdhani', sans-serif",
+                    fontSize: 12,
+                    fontWeight: 700,
+                    letterSpacing: 0.8,
+                    textTransform: "uppercase",
+                    cursor: "pointer",
+                    backdropFilter: "blur(6px)",
+                  }}
+                >
+                  Skip animation
+                </button>
+              )}
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  borderRadius: 8,
+                  border: "1px solid rgba(120, 210, 255, 0.48)",
+                  background: "rgba(6, 16, 32, 0.82)",
+                  color: "#d6efff",
+                  padding: "7px 12px",
+                  fontFamily: "'Rajdhani', sans-serif",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  letterSpacing: 0.8,
+                  textTransform: "uppercase",
+                  cursor: "pointer",
+                  backdropFilter: "blur(6px)",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={skillsLatticeAutoTour}
+                  onChange={(event) => setSkillsLatticeAutoTour(event.target.checked)}
+                  style={{ accentColor: "#78d2ff", cursor: "pointer" }}
+                />
+                Auto tour
+              </label>
+            </div>
           )}
           {skillsLatticeActive && (
             <div
