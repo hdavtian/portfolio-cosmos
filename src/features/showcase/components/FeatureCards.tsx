@@ -218,7 +218,12 @@ function FeatureCard({ feature }: { feature: (typeof FEATURES)[number] }) {
     if (!canHover()) return;
     setPhase(reducedMotion() ? "ready" : "running");
   };
-  const stop = () => setPhase("rest");
+  // A preview watched, then left without a click: how far it got. Clicks
+  // report their own phase; leaving after one is not sent.
+  const stop = () => {
+    if (phase !== "rest") trackEvent("showcase_feature_card_preview_leave", { feature: feature.id, phase });
+    setPhase("rest");
+  };
 
   return (
     <Link
@@ -228,7 +233,7 @@ function FeatureCard({ feature }: { feature: (typeof FEATURES)[number] }) {
       onMouseLeave={stop}
       onFocus={start}
       onBlur={stop}
-      onClick={() => trackEvent("feature_card_click", { feature: feature.id, phase })}
+      onClick={() => trackEvent("showcase_feature_card_click", { feature: feature.id, phase })}
     >
       <span className="showcase-feature__media">
         <img className="showcase-feature__image" src={feature.stills[0]} alt="" />

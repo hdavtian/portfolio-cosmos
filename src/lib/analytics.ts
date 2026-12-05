@@ -382,6 +382,9 @@ export function trackEvent(
   name: string,
   properties?: Record<string, unknown>,
 ): void {
+  // Nothing reports off the production host, so in dev each event is logged
+  // instead, to check a new one fires with the right properties.
+  if (import.meta.env.DEV) console.debug("[analytics]", name, JSON.stringify(properties ?? {}));
   if (initialized) posthog.capture(name, properties);
   // GA event names allow letters, numbers and underscores; ours are snake_case
   // already, so they carry across unchanged and the two can be compared.
