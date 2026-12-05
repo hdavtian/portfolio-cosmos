@@ -12,7 +12,11 @@ export type FieldKind =
   | "checkboxes"
   /** The same, behind a dropdown. For sets too long to show at once. */
   | "multiselect"
-  | "tags";
+  | "tags"
+  /** Rich text (HTML), in the same editor as image comments. */
+  | "html"
+  /** An image from the media library, or none. */
+  | "media";
 
 export interface FieldDefinition {
   key: string;
@@ -72,6 +76,13 @@ const slugField: FieldDefinition = {
 };
 
 /** For entities other records point at by slug: the id is fixed after creation. */
+/** A fixed slug whose hint says what points at it. */
+const fixedSlugFor = (what: string): FieldDefinition => ({
+  ...slugField,
+  hint: `Fixed once saved: ${what}. Rename it instead - every screen shows the name.`,
+  immutableAfterCreate: true,
+});
+
 const fixedSlugField: FieldDefinition = {
   ...slugField,
   hint: "Fixed once saved: jobs and projects point at this id. Rename the technology instead - every screen shows the name.",
@@ -260,6 +271,52 @@ export const ENTITY_DEFINITIONS: EntityDefinition[] = [
     }),
     describe: (record) => text(record.textContent).split("\n")[0].slice(0, 60),
     customEditor: true,
+  },
+  // The Credits page (HD-24). Both lists are ordered on one screen, the
+  // Credits tree, so neither has a list page of its own: /creditCategories
+  // redirects there.
+  {
+    entity: "creditCategories",
+    title: "Credit categories",
+    singular: "credit category",
+    description: "Headings on the Credits page. Ordered by dragging on the Credits screen.",
+    slugSource: "name",
+    columns: [],
+    fields: [fixedSlugFor("credits are filed under this id"), { key: "name", label: "Name", kind: "text" }],
+    empty: () => ({ slug: "", sortOrder: 0, name: "" }),
+    describe: (record) => text(record.name),
+    customList: true,
+  },
+  {
+    entity: "credits",
+    title: "Credits",
+    singular: "credit",
+    description: "The sites, models, images and sounds the site draws on, listed under their category on the Credits page.",
+    slugSource: "title",
+    columns: [],
+    fields: [
+      slugField,
+      { key: "title", label: "Title", kind: "text" },
+      {
+        key: "categorySlug",
+        label: "Category",
+        hint: "The heading it is listed under. Drag it on the Credits screen to move it to another category or change its place.",
+        kind: "reference",
+        reference: { entity: "creditCategories", labelField: "name" },
+      },
+      {
+        key: "description",
+        label: "Description",
+        hint: "Required. Whatever the license asks for: the author, where it came from, the license name and link.",
+        kind: "html",
+      },
+      { key: "linkLabel", label: "Link label", hint: "Optional. The text of the link; the address is shown if this is empty.", kind: "text" },
+      { key: "url", label: "URL", hint: "Optional. Full address including https://. Opens in a new tab.", kind: "text" },
+      { key: "mediaId", label: "Image", hint: "Optional. Chosen from Media, where its usage is counted.", kind: "media" },
+    ],
+    empty: () => ({ slug: "", sortOrder: 0, title: "", categorySlug: "", description: "", linkLabel: "", url: "", mediaId: "" }),
+    describe: (record) => text(record.title),
+    customList: true,
   },
 ];
 

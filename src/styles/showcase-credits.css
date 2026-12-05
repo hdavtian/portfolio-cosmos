@@ -1,0 +1,134 @@
+/* The Credits page (HD-24): one centered column, like a film's closing
+   credits. Category headings in small mono capitals, names large beneath. */
+
+.showcase-credits {
+  display: grid;
+  justify-items: center;
+  gap: clamp(56px, 9vh, 110px);
+  max-width: 720px;
+  margin-inline: auto;
+  margin-block: calc(var(--showcase-gutter) + 72px) 30vh;
+  padding: clamp(40px, 7vh, 80px) clamp(20px, 3vw, 44px) clamp(56px, 10vh, 120px);
+  text-align: center;
+  /* The same soft veil as the resume's record, so the names stay readable
+     over the scenes behind. */
+  background: rgba(10, 12, 16, 0.58);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(244, 241, 236, 0.1);
+}
+
+.showcase-credits__head {
+  display: grid;
+  gap: 14px;
+}
+
+.showcase-credits__title {
+  margin: 0;
+  font-family: var(--showcase-display);
+  font-size: clamp(56px, 9vw, 120px);
+  font-weight: 700;
+  line-height: 0.9;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--showcase-ink);
+}
+
+.showcase-credits__section {
+  display: grid;
+  justify-items: center;
+  gap: 34px;
+  width: 100%;
+}
+
+.showcase-credits__category {
+  margin: 0;
+  font-family: var(--showcase-mono);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--showcase-ink-quiet);
+}
+
+.showcase-credits__list {
+  display: grid;
+  gap: 44px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.showcase-credits__item {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+
+.showcase-credits__image {
+  display: block;
+  max-width: min(100%, 360px);
+  max-height: 200px;
+  margin-bottom: 6px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.showcase-credits__name {
+  margin: 0;
+  font-family: var(--showcase-display);
+  font-size: clamp(26px, 3.2vw, 38px);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--showcase-ink);
+}
+
+.showcase-credits__description {
+  max-width: 560px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--showcase-ink-quiet);
+}
+
+.showcase-credits__description p {
+  margin: 0 0 0.6em;
+}
+
+.showcase-credits__description p:last-child {
+  margin-bottom: 0;
+}
+
+.showcase-credits__description ul,
+.showcase-credits__description ol {
+  display: inline-block;
+  margin: 0.4em 0;
+  padding-left: 1.2em;
+  text-align: left;
+}
+
+.showcase-credits__description a,
+.showcase-credits__link {
+  color: var(--showcase-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--showcase-ink-dim);
+  text-underline-offset: 3px;
+}
+
+.showcase-credits__description a:hover,
+.showcase-credits__link:hover {
+  text-decoration-color: currentColor;
+}
+
+.showcase-credits__link {
+  font-family: var(--showcase-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+}
+
+.showcase-credits__end {
+  margin-top: 8vh;
+}

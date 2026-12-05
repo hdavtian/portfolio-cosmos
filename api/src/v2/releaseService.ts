@@ -7,6 +7,7 @@ import {
   type ContentBundle,
   type SingletonName,
   technologyIssues,
+  creditIssues,
 } from "@hd/content-schema";
 import { createHash } from "node:crypto";
 import type { Db, Document } from "mongodb";
@@ -126,6 +127,19 @@ export class ReleaseService {
         technologyProblems.map((issue) => ({
           path: `technologies.${issue.index}`,
           message: `"${result.data.collections.technologies[issue.index]?.name}" ${issue.message}`,
+        })),
+      );
+    }
+
+    // Every credit must sit in a category that exists (HD-24): the page lists
+    // credits under their category, so one without is never shown.
+    const creditProblems = creditIssues(result.data.collections.credits, result.data.collections.creditCategories);
+    if (creditProblems.length > 0) {
+      throw ApiError.badRequest(
+        "Cannot publish: some credits are in a category that no longer exists. Move them to another category and try again.",
+        creditProblems.map((issue) => ({
+          path: `credits.${issue.index}`,
+          message: `"${result.data.collections.credits[issue.index]?.title}" ${issue.message}`,
         })),
       );
     }

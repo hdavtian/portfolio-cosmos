@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { aboutDeckSlideSchema, pathTravelMessageSchema } from "./about.js";
 import { cosmosIntroductionSchema, cosmosPlanetSchema, guidedTourSchema } from "./cosmos.js";
+import { creditCategorySchema, creditSchema } from "./credits.js";
 import { mediaAssetSchema } from "./media.js";
 import { technologySchema } from "./technology.js";
 import {
@@ -42,6 +43,9 @@ export const collectionSchemas = {
   pathTravelMessages: pathTravelMessageSchema,
   guidedTours: guidedTourSchema,
   cosmosPlanets: cosmosPlanetSchema,
+  // The Credits page (HD-24).
+  creditCategories: creditCategorySchema,
+  credits: creditSchema,
 } as const;
 
 export const MEDIA_COLLECTION = "media";

@@ -33,6 +33,10 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
+    label: "Site",
+    links: [{ to: "/credits", text: "Credits", ready: true }],
+  },
+  {
     label: "Cinematic",
     links: [{ to: "/pathTravelMessages", text: "Ride messages", ready: true }],
   },

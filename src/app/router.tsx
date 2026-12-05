@@ -54,6 +54,11 @@ const ShowcaseContactPage = lazy(() =>
     default: module.ShowcaseContactPage,
   })),
 );
+const ShowcaseCreditsPage = lazy(() =>
+  import("../features/showcase/pages/ShowcaseCreditsPage").then((module) => ({
+    default: module.ShowcaseCreditsPage,
+  })),
+);
 const ShowcaseResumePage = lazy(() =>
   import("../features/showcase/pages/ShowcaseResumePage").then((module) => ({
     default: module.ShowcaseResumePage,
@@ -77,6 +82,8 @@ const routes: RouteObject[] = [
           // somebody who actually opens the form.
           { path: "contact", element: <LazyRoute><ShowcaseContactPage /></LazyRoute> },
           { path: "resume/download", element: <LazyRoute><ShowcaseResumeDownloadPage /></LazyRoute> },
+          // HD-24: the sites, models, images and sounds the site draws on.
+          { path: "credits", element: <LazyRoute><ShowcaseCreditsPage /></LazyRoute> },
           // The skills film, under the site nav; rendered by FilmHost in the layout.
           { path: "progression", element: null },
           // The old address, kept for links already out there.
