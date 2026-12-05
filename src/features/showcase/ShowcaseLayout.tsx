@@ -11,6 +11,7 @@ import { AwwwardsBadge } from "./components/AwwwardsBadge";
 import { useReleaseQuery, useTechStackQuery } from "../../lib/query/contentQueries";
 import type { SceneJob } from "./scenes/types";
 import { BackdropTintContext } from "./lib/backdropTint";
+import { selectHasCredits } from "./lib/credits";
 import { useShowcaseProjects } from "./lib/useShowcaseProjects";
 
 const DEFAULT_TINT = "#6f7787";
@@ -131,6 +132,8 @@ function ShowcaseNav() {
  */
 function ShowcaseFooter() {
   const year = new Date().getFullYear();
+  // Credits shows only once the published content has some (HD-24).
+  const hasCredits = useReleaseQuery(selectHasCredits).data === true;
   return (
     <footer className="showcase-footer">
       <p className="showcase-footer__line">
@@ -153,7 +156,7 @@ function ShowcaseFooter() {
           Résumé
         </NavLink>
         <NavLink to="/contact">Contact</NavLink>
-        <NavLink to="/credits">Credits</NavLink>
+        {hasCredits ? <NavLink to="/credits">Credits</NavLink> : null}
       </nav>
     </footer>
   );
