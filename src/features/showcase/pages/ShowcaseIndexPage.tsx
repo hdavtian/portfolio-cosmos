@@ -6,7 +6,6 @@ import {
   useState,
   type MouseEvent,
 } from "react";
-import { SourceMarkedName } from "../../../components/ui/SourceMarkedName";
 import {
   Link,
   useLocation,
@@ -89,7 +88,7 @@ const excerpt = (text: string) => {
  * works.
  */
 export function ShowcaseIndexPage() {
-  const { projects, cores, topTech, personal, isLoading, isError } =
+  const { projects, cores, topTech, isLoading, isError } =
     useShowcaseProjects();
   const { setTint, setHighlights, setFocusProject, sceneShowing } =
     useBackdropTint();
@@ -402,20 +401,7 @@ export function ShowcaseIndexPage() {
         />
       )}
 
-      {/* Masthead: on the pills' line, top left. */}
-      <header className="showcase-masthead">
-        <h1 className="showcase-masthead__name">
-          <SourceMarkedName name={personal?.name ?? "Harma Davtian"} />
-        </h1>
-        <p className="showcase-masthead__role">
-          {personal?.title ?? "Full Stack Engineer"}
-          {personal?.location ? (
-            <span className="showcase-masthead__place">
-              {personal.location}
-            </span>
-          ) : null}
-        </p>
-      </header>
+      {/* The name and place at the top left come from ShowcaseLayout, on every page. */}
 
       <section className="showcase-index__work" aria-label="Projects">
         <div
