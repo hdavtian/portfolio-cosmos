@@ -987,8 +987,9 @@ html.is-scene-dragging * {
 }
 
 /* HD-25: the universe and the film, two cards side by side above the
-   filters, as wide as the filters. Each is a still over a short pitch on the
-   same veil as the resume's record. */
+   filters, as wide as the filters. Mostly picture: a still over a short
+   title and line. Hovered, the still runs through its sequence on a canvas
+   over it (FeatureCards.tsx), fades to black and shows the way in. */
 .showcase-features {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1014,34 +1015,88 @@ html.is-scene-dragging * {
   transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
 }
 
-.showcase-feature__image {
+.showcase-feature__media {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+}
+
+.showcase-feature__image,
+.showcase-feature__canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 7;
+  height: 100%;
+}
+
+.showcase-feature__image {
   object-fit: cover;
-  transition: filter 400ms ease;
-  filter: saturate(0.9) brightness(0.9);
+}
+
+/* The canvas only covers the still while the sequence runs, and after. */
+.showcase-feature__canvas {
+  opacity: 0;
+}
+
+.showcase-feature.is-running .showcase-feature__canvas,
+.showcase-feature.is-ready .showcase-feature__canvas {
+  opacity: 1;
+}
+
+/* The way in, on black once the sequence ends: a gold plate like the nav's. */
+.showcase-feature__enter {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 1;
+  padding: 9px 18px;
+  font-family: var(--showcase-mono);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #15161a;
+  isolation: isolate;
+  opacity: 0;
+  transform: translate(-50%, -40%);
+  transition: opacity 260ms ease, transform 260ms ease;
+  pointer-events: none;
+}
+
+.showcase-feature__enter::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #ffcc2e;
+  box-shadow: 0 0 18px rgb(255 204 46 / 0.45);
+  transform: skewX(-16deg);
+}
+
+.showcase-feature.is-ready .showcase-feature__enter {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+
+/* Reduced motion: no sequence, the still simply darkens under the button. */
+.showcase-feature.is-ready .showcase-feature__image {
+  filter: brightness(0.25);
 }
 
 .showcase-feature__text {
   display: grid;
   align-content: start;
-  gap: 8px;
-  padding: clamp(14px, 1.6vw, 22px);
-}
-
-.showcase-feature__eyebrow {
-  font-family: var(--showcase-mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--showcase-ink-quiet);
+  gap: 6px;
+  padding: clamp(12px, 1.3vw, 18px);
 }
 
 .showcase-feature__title {
   font-family: var(--showcase-display);
   font-weight: 900;
-  font-size: clamp(1.5rem, 2.4vw, 2.4rem);
+  font-size: clamp(1.35rem, 2.16vw, 2.16rem);
   line-height: 0.9;
   text-transform: uppercase;
   transition: color 160ms ease;
@@ -1049,12 +1104,14 @@ html.is-scene-dragging * {
 
 .showcase-feature__note {
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--showcase-ink-quiet);
 }
 
+/* Where there is no hover (touch), the card says where it goes in text;
+   with a pointer, the button on the picture does. */
 .showcase-feature__cta {
-  margin-top: 4px;
+  margin-top: 2px;
   font-family: var(--showcase-mono);
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -1062,16 +1119,17 @@ html.is-scene-dragging * {
   color: #ffcc2e;
 }
 
+@media (hover: hover) {
+  .showcase-feature__cta {
+    display: none;
+  }
+}
+
 .showcase-feature:hover,
 .showcase-feature:focus-visible {
   border-color: #ffcc2e;
   background: rgba(10, 12, 16, 0.72);
   box-shadow: 0 0 14px rgb(255 204 46 / 0.3);
-}
-
-.showcase-feature:hover .showcase-feature__image,
-.showcase-feature:focus-visible .showcase-feature__image {
-  filter: none;
 }
 
 .showcase-feature:hover .showcase-feature__title,
@@ -1094,12 +1152,12 @@ html.is-scene-dragging * {
 
   .showcase-feature {
     grid-template-rows: none;
-    grid-template-columns: 38% minmax(0, 1fr);
+    grid-template-columns: 40% minmax(0, 1fr);
   }
 
-  .showcase-feature__image {
-    height: 100%;
+  .showcase-feature__media {
     aspect-ratio: auto;
+    min-height: 110px;
   }
 
   .showcase-feature__text {
@@ -1108,7 +1166,7 @@ html.is-scene-dragging * {
   }
 
   .showcase-feature__title {
-    font-size: 1.35rem;
+    font-size: 1.2rem;
   }
 
   .showcase-feature__note {
