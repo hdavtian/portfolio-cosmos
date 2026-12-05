@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { skillsDataFromRelease } from "../lab/skillsData";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CINEMATIC_PATH, canKeepAlive } from "../../app/cinematic/keepAlive";
@@ -6,8 +6,9 @@ import { FILM_PATH, FilmHost } from "../../app/film/FilmHost";
 import { isCinematicStill, subscribeCinematicLaunch } from "../../app/cinematic/launchStore";
 import { AtmosphereBackdrop } from "./components/AtmosphereBackdrop";
 import { SceneStage } from "./components/SceneStage";
-import { NavHint, type NavHintId } from "./components/NavHint";
 import { AwwwardsBadge } from "./components/AwwwardsBadge";
+import { trackEvent } from "../../lib/analytics";
+import { importCinematic, prefetchCinematic } from "./lib/cinematicPrefetch";
 import { useReleaseQuery, useTechStackQuery } from "../../lib/query/contentQueries";
 import type { SceneJob } from "./scenes/types";
 import { BackdropTintContext } from "./lib/backdropTint";
@@ -31,11 +32,6 @@ const canShowCinematicScene = () =>
   window.matchMedia("(min-width: 900px) and (pointer: fine)").matches &&
   !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-const importCinematic = () => import("../../App");
-const prefetchCinematic = () => {
-  void importCinematic();
-};
-
 /**
  * The nav owns the state only the nav cares about -- which pill the pointer is
  * on, and which one is waiting for its page. Held a level up, in the layout,
@@ -47,20 +43,7 @@ const prefetchCinematic = () => {
 // footer, with everything else.
 function ShowcaseNav() {
   const { pathname } = useLocation();
-  const [hovered, setHovered] = useState<NavHintId | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  // The hint panel is as wide as the row of pills, measured (the row wraps).
-  const pillsRef = useRef<HTMLElement>(null);
-  const [navWidth, setNavWidth] = useState<number | null>(null);
-  useEffect(() => {
-    const nav = pillsRef.current;
-    if (!nav) return;
-    const measure = () => setNavWidth(nav.getBoundingClientRect().width);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, []);
 
   // An ordinary route is there as soon as the address is; the universe waits on
   // its chunk and clears itself when that import resolves (see its pill below).
@@ -75,9 +58,11 @@ function ShowcaseNav() {
 
   return (
     <>
-      <nav ref={pillsRef} className="showcase-pills" aria-label="Site" onMouseLeave={() => setHovered(null)}>
+      {/* HD-25: plain links. The hover panel that described each one is gone;
+          the feature cards on the home page do that now. */}
+      <nav className="showcase-pills" aria-label="Site">
         {/* `end`: Home is current only on the index, not on every route under it. */}
-        <NavLink to="/" end className={pillClass("/")} aria-busy={pending === "/"} onMouseEnter={() => setHovered("home")} onFocus={() => setHovered("home")} onClick={() => setPending("/")}>
+        <NavLink to="/" end className={pillClass("/")} aria-busy={pending === "/"} onClick={() => setPending("/")}>
           Home
         </NavLink>
         {/* An ordinary link: the address changes on the click, and the loader
@@ -89,15 +74,10 @@ function ShowcaseNav() {
         <NavLink
           to={CINEMATIC_PATH}
           className={pillClass(CINEMATIC_PATH)} aria-busy={pending === CINEMATIC_PATH}
-          onMouseEnter={() => {
-            setHovered("cinematic");
-            prefetchCinematic();
-          }}
-          onFocus={() => {
-            setHovered("cinematic");
-            prefetchCinematic();
-          }}
+          onMouseEnter={prefetchCinematic}
+          onFocus={prefetchCinematic}
           onClick={() => {
+            trackEvent("nav_click", { target: "universe" });
             // Already cached if it was prefetched on hover, so this resolves
             // exactly when the chunk is ready to render.
             setPending(CINEMATIC_PATH);
@@ -106,22 +86,20 @@ function ShowcaseNav() {
         >
           Universe
         </NavLink>
-        <NavLink to={FILM_PATH} className={pillClass(FILM_PATH)} aria-busy={pending === FILM_PATH} onMouseEnter={() => setHovered("tech")} onFocus={() => setHovered("tech")} onClick={() => setPending(FILM_PATH)}>
+        <NavLink
+          to={FILM_PATH}
+          className={pillClass(FILM_PATH)}
+          aria-busy={pending === FILM_PATH}
+          onClick={() => {
+            trackEvent("nav_click", { target: "tech-progression" });
+            setPending(FILM_PATH);
+          }}
+        >
           Tech Progression
         </NavLink>
         {/* HD-23: Résumé and Contact live in the footer only, with the rest of
             the links. */}
       </nav>
-      {/* Rendered only while a pill is hovered. It used to be an always-present
-          panel of at least 320px with nothing in it, which took the pointer
-          under the nav and turned the cursor to a finger over empty screen. */}
-      <div
-        className="showcase-nav-hint"
-        style={navWidth ? { width: navWidth } : undefined}
-        onMouseLeave={() => setHovered(null)}
-      >
-        {hovered ? <NavHint hovered={hovered} onEnterCinematic={() => setHovered(null)} /> : null}
-      </div>
     </>
   );
 }
