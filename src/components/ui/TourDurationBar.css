@@ -1,0 +1,33 @@
+/* How long the current stop of an auto tour has left, left to right across
+   the top of the window. Shared by the showcase tour and the Skills lattice
+   tour. The owner's render loop sets the fill's scaleX every frame. */
+.tour-duration {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--tour-duration-z, 6);
+  height: 3px;
+  background: rgb(244 241 236 / 0.08);
+  pointer-events: none;
+}
+
+.tour-duration__fill {
+  height: 100%;
+  background: linear-gradient(90deg, rgb(122 226 156 / 0.4), #baffd3);
+  box-shadow: 0 0 10px rgb(122 226 156 / 0.6);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+/* The Skills lattice's ice blue. */
+.tour-duration--blue .tour-duration__fill {
+  background: linear-gradient(90deg, rgb(143 211 255 / 0.4), #d6efff);
+  box-shadow: 0 0 10px rgb(143 211 255 / 0.6);
+}
+
+/* Showcase peek: the bar runs warmer, building toward the flash. */
+.tour-duration__fill.is-peek {
+  background: linear-gradient(90deg, rgb(255 170 90 / 0.4), #ffd9a0);
+  box-shadow: 0 0 10px rgb(255 170 90 / 0.6);
+}

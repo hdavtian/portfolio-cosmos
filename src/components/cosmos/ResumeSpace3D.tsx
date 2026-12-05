@@ -80,6 +80,7 @@ import type { ResumeSpace3DProps, SceneRef } from "./ResumeSpace3D.types";
 // Import our new cosmic systems
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { LatticeFocusPass, setFocused } from "./latticeFocusPass";
+import { TourDurationBar } from "../ui/TourDurationBar";
 import {
   CORE_LABEL_AT,
   LATTICE_FORM,
@@ -24860,32 +24861,9 @@ export default function ResumeSpace3D({
           )}
 
           {skillsLatticeActive && skillsLatticeAutoTour && !skillsLatticeForming && (
-            // How long the tour stays on this core, left to right across the
-            // top: the same bar as the showcase's tour, in the lattice's blue.
-            <div
-              aria-hidden="true"
-              style={{
-                position: "fixed",
-                top: 0,
-                left: 0,
-                right: 0,
-                zIndex: 1117,
-                height: 3,
-                background: "rgba(244, 241, 236, 0.08)",
-                pointerEvents: "none",
-              }}
-            >
-              <div
-                ref={skillsLatticeTourBarRef}
-                style={{
-                  height: "100%",
-                  background: "linear-gradient(90deg, rgba(143, 211, 255, 0.4), #d6efff)",
-                  boxShadow: "0 0 10px rgba(143, 211, 255, 0.6)",
-                  transformOrigin: "left center",
-                  transform: "scaleX(0)",
-                }}
-              />
-            </div>
+            // How long the tour stays on this core: the showcase tour's bar,
+            // in the lattice's blue.
+            <TourDurationBar ref={skillsLatticeTourBarRef} tone="blue" zIndex={1117} />
           )}
           {(skillsLatticeForming || skillsLatticeActive) && (
             <div
