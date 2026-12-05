@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
 import { isCinematicLoaded, subscribeCinematicLaunch } from "../../../app/cinematic/launchStore";
 
-export type NavHintId = "home" | "tech" | "resume" | "cinematic" | "contact";
+export type NavHintId = "home" | "tech" | "cinematic";
 
 /**
  * The panel under the site nav: a hint for whichever pill the pointer is on.
@@ -24,23 +24,12 @@ export function NavHint({ hovered, onEnterCinematic }: { hovered: NavHintId | nu
       title: "Technology and skill, through the years",
       note: "A short film inspired by the Game of Thrones opening: each place built from the skills learned there",
     },
-    resume: {
-      eyebrow: "Résumé",
-      title: "The record",
-      note: "Roles, dates and responsibilities, on one page",
-    },
     cinematic: {
       eyebrow: "Universe",
       title: cinematicLoaded ? "Back to the universe" : "Enter the universe",
       note: cinematicLoaded
         ? "Still loaded — returns where you left it"
         : "A 3D universe of the career: planets, moons, a ship. Sound, and a few seconds to load",
-    },
-    contact: {
-      eyebrow: "Contact",
-      title: "Say hello",
-      // No longer a mailto: HD-4 put a form on the site.
-      note: "It reaches Harma directly",
     },
   };
   const hint = hints[hovered];
