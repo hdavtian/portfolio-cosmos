@@ -5207,6 +5207,7 @@ export default function ResumeSpace3D({
   const setSkillsLatticeAutoTour = useCallback((on: boolean) => {
     skillsLatticeAutoTourRef.current = on;
     skillsLatticeTourRef.current.nextAtMs = 0;
+    skillsLatticeTourRef.current.hopAtMs = 0;
     setSkillsLatticeAutoTourState(on);
     try {
       window.sessionStorage.setItem(SKILLS_LATTICE_AUTO_TOUR_KEY, on ? "1" : "0");
@@ -5220,9 +5221,13 @@ export default function ResumeSpace3D({
     /** Core indices still to visit this round (shuffled). */
     queue: number[];
     lastIndex: number;
+    /** When the current hop started (for the bar along the top). */
+    hopAtMs: number;
     panFromMs: number;
     panUntilMs: number;
-  }>({ nextAtMs: 0, queue: [], lastIndex: -1, panFromMs: 0, panUntilMs: 0 });
+  }>({ nextAtMs: 0, queue: [], lastIndex: -1, hopAtMs: 0, panFromMs: 0, panUntilMs: 0 });
+  // Bar along the top: time left on the current core, as on the showcase.
+  const skillsLatticeTourBarRef = useRef<HTMLDivElement>(null);
   const skillsLatticeSparksRef = useRef<LatticeSparks | null>(null);
   const skillsLatticePrevStateRef = useRef<{
     followingSpaceship: boolean;
@@ -8745,6 +8750,7 @@ export default function ResumeSpace3D({
       entrySeq.active = false;
       entrySeq.skip = false;
       skillsLatticeTourRef.current.nextAtMs = 0;
+      skillsLatticeTourRef.current.hopAtMs = 0;
       // Leaving mid-build: a later return (in place) shows it whole.
       skillsLatticeFormationRef.current.state = "done";
       setSkillsLatticeForming(false);
@@ -12820,12 +12826,20 @@ export default function ResumeSpace3D({
               const index = (tour.queue.shift() as number) % cores.length;
               tour.lastIndex = index;
               focusSkillsLatticeNode(cores[index], true);
+              tour.hopAtMs = nowMs;
               tour.panFromMs = nowMs + SKILLS_LATTICE_TOUR_TRAVEL_MS;
               tour.panUntilMs = tour.panFromMs + SKILLS_LATTICE_TOUR_STAY_MS;
               tour.nextAtMs = tour.panUntilMs;
             }
           } else if (nowMs >= tour.panFromMs && nowMs < tour.panUntilMs) {
             tourControls.rotate(dt * SKILLS_LATTICE_TOUR_ORBIT_RAD_S, 0, false);
+          }
+          const bar = skillsLatticeTourBarRef.current;
+          if (bar) {
+            const span = tour.nextAtMs - tour.hopAtMs;
+            const share =
+              tour.hopAtMs > 0 && span > 0 ? (nowMs - tour.hopAtMs) / span : 0;
+            bar.style.transform = `scaleX(${THREE.MathUtils.clamp(share, 0, 1).toFixed(4)})`;
           }
         }
         const selected = skillsLatticeSelectedNodeRef.current;
@@ -24845,6 +24859,34 @@ export default function ResumeSpace3D({
             />
           )}
 
+          {skillsLatticeActive && skillsLatticeAutoTour && !skillsLatticeForming && (
+            // How long the tour stays on this core, left to right across the
+            // top: the same bar as the showcase's tour, in the lattice's blue.
+            <div
+              aria-hidden="true"
+              style={{
+                position: "fixed",
+                top: 0,
+                left: 0,
+                right: 0,
+                zIndex: 1117,
+                height: 3,
+                background: "rgba(244, 241, 236, 0.08)",
+                pointerEvents: "none",
+              }}
+            >
+              <div
+                ref={skillsLatticeTourBarRef}
+                style={{
+                  height: "100%",
+                  background: "linear-gradient(90deg, rgba(143, 211, 255, 0.4), #d6efff)",
+                  boxShadow: "0 0 10px rgba(143, 211, 255, 0.6)",
+                  transformOrigin: "left center",
+                  transform: "scaleX(0)",
+                }}
+              />
+            </div>
+          )}
           {(skillsLatticeForming || skillsLatticeActive) && (
             <div
               style={{
