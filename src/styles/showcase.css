@@ -746,7 +746,7 @@ html.is-scene-dragging * {
 }
 
 /* The hint panel hangs under the nav and spans it: from the left of Home to
-   the right of Contact. A bridge of empty space above it keeps the hint open
+   the right of Tech Progression. A bridge of empty space above it keeps the hint open
    while the pointer travels down from a pill. */
 .showcase-nav-hint {
   position: fixed;
@@ -3570,4 +3570,52 @@ html.is-cinematic-ready .film-host {
   .showcase-viewer__comment {
     animation: none;
   }
+}
+
+/* The footer (HD-23), at the end of every page but the universe and the
+   film. Quiet mono type, like the labels. On wide screens it stops short of
+   the scene panel fixed in the bottom-right corner. */
+.showcase-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 28px;
+  padding: 28px var(--showcase-gutter) calc(var(--showcase-gutter) + 6px);
+  font-family: var(--showcase-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--showcase-ink-quiet);
+}
+
+@media (min-width: 900px) {
+  .showcase-footer {
+    padding-inline-end: calc(var(--showcase-gutter) + 380px);
+  }
+}
+
+.showcase-footer__line,
+.showcase-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.showcase-footer a {
+  color: inherit;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.showcase-footer a:hover,
+.showcase-footer a:focus-visible {
+  color: var(--showcase-ink);
+}
+
+.showcase-footer a[aria-current="page"] {
+  color: var(--showcase-ink);
 }

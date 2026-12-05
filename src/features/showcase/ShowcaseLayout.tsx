@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { skillsDataFromRelease } from "../lab/skillsData";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CINEMATIC_PATH, canKeepAlive } from "../../app/cinematic/keepAlive";
 import { FILM_PATH, FilmHost } from "../../app/film/FilmHost";
 import { isCinematicStill, subscribeCinematicLaunch } from "../../app/cinematic/launchStore";
@@ -41,8 +41,8 @@ const prefetchCinematic = () => {
  * of the progression film. Hovering a link re-rendered a 3D page, which is why
  * the canvas blinked black and everything went slow under the pointer.
  */
-// No longer takes the address: the Contact pill is a route now (HD-4), and
-// the address itself is offered on the contact page.
+// Home, Universe and Tech Progression (HD-23). Résumé and Contact are in the
+// footer, with everything else.
 function ShowcaseNav() {
   const { pathname } = useLocation();
   const [hovered, setHovered] = useState<NavHintId | null>(null);
@@ -78,12 +78,6 @@ function ShowcaseNav() {
         <NavLink to="/" end className={pillClass("/")} aria-busy={pending === "/"} onMouseEnter={() => setHovered("home")} onFocus={() => setHovered("home")} onClick={() => setPending("/")}>
           Home
         </NavLink>
-        <NavLink to={FILM_PATH} className={pillClass(FILM_PATH)} aria-busy={pending === FILM_PATH} onMouseEnter={() => setHovered("tech")} onFocus={() => setHovered("tech")} onClick={() => setPending(FILM_PATH)}>
-          Tech Progression
-        </NavLink>
-        <NavLink to="/resume" className={pillClass("/resume")} aria-busy={pending === "/resume"} onMouseEnter={() => setHovered("resume")} onFocus={() => setHovered("resume")} onClick={() => setPending("/resume")}>
-          Résumé
-        </NavLink>
         {/* An ordinary link: the address changes on the click, and the loader
             shows under this nav until the visitor enters. It used to hold the
             navigation back until a 4.4MB chunk had mounted and painted its
@@ -110,18 +104,11 @@ function ShowcaseNav() {
         >
           Universe
         </NavLink>
-        {/* HD-4: the form, not a mailto. The address is deliberately nowhere
-            in the page source now -- a mailto is what crawlers harvest. */}
-        <NavLink
-          to="/contact"
-          className={pillClass("/contact")}
-          aria-busy={pending === "/contact"}
-          onMouseEnter={() => setHovered("contact")}
-          onFocus={() => setHovered("contact")}
-          onClick={() => setPending("/contact")}
-        >
-          Contact
+        <NavLink to={FILM_PATH} className={pillClass(FILM_PATH)} aria-busy={pending === FILM_PATH} onMouseEnter={() => setHovered("tech")} onFocus={() => setHovered("tech")} onClick={() => setPending(FILM_PATH)}>
+          Tech Progression
         </NavLink>
+        {/* HD-23: Résumé and Contact live in the footer only, with the rest of
+            the links. */}
       </nav>
       {/* Rendered only while a pill is hovered. It used to be an always-present
           panel of at least 320px with nothing in it, which took the pointer
@@ -134,6 +121,41 @@ function ShowcaseNav() {
         {hovered ? <NavHint hovered={hovered} onEnterCinematic={() => setHovered(null)} /> : null}
       </div>
     </>
+  );
+}
+
+/**
+ * The footer (HD-23): who and where, then every page, in the nav's order and
+ * then the rest. At the end of the page, not fixed: every page here scrolls,
+ * the home page included. Not shown over the universe or the film.
+ */
+function ShowcaseFooter() {
+  const year = new Date().getFullYear();
+  return (
+    <footer className="showcase-footer">
+      <p className="showcase-footer__line">
+        <span>Harma Davtian</span>
+        <span aria-hidden="true">|</span>
+        <span>{year}</span>
+        <span aria-hidden="true">|</span>
+        <Link to="/">harmadavtian.com</Link>
+      </p>
+      <nav className="showcase-footer__links" aria-label="Footer">
+        {/* NavLink marks the page you are on (aria-current), styled in showcase.css. */}
+        <NavLink to="/" end>
+          Home
+        </NavLink>
+        <NavLink to={CINEMATIC_PATH} onMouseEnter={prefetchCinematic} onFocus={prefetchCinematic}>
+          Universe
+        </NavLink>
+        <NavLink to={FILM_PATH}>Tech Progression</NavLink>
+        <NavLink to="/resume" end>
+          Résumé
+        </NavLink>
+        <NavLink to="/contact">Contact</NavLink>
+        <NavLink to="/credits">Credits</NavLink>
+      </nav>
+    </footer>
   );
 }
 
@@ -242,6 +264,7 @@ export function ShowcaseLayout() {
         <main id="showcase-main" className="showcase__main">
           <Outlet />
         </main>
+        {onCinematic || onFilm ? null : <ShowcaseFooter />}
         <AwwwardsBadge />
         <FilmHost />
       </div>
