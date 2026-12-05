@@ -1662,7 +1662,9 @@ html.is-scene-dragging * {
   fill: rgba(236, 250, 255, 0.92);
 }
 
-/* Name and role on the same line as the pills, mirroring them on the left. */
+/* Name and place on the same line as the pills, mirroring them on the left,
+   on every page (ShowcaseLayout). Out of the column on wide screens; the
+   pages' top padding already clears it. */
 .showcase-masthead {
   position: absolute;
   top: var(--showcase-gutter);
@@ -1687,11 +1689,19 @@ html.is-scene-dragging * {
   color: #d4a845;
 }
 
-.showcase-masthead__role {
+.showcase-masthead__name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.showcase-masthead__name a:hover,
+.showcase-masthead__name a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.showcase-masthead__place {
   margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
   font-family: var(--showcase-mono);
   font-size: 11px;
   letter-spacing: 0.06em;
@@ -1699,7 +1709,6 @@ html.is-scene-dragging * {
   color: var(--showcase-ink-quiet);
 }
 
-.showcase-masthead__role::before,
 .showcase-masthead__place::before {
   content: "/";
   margin-right: 14px;
@@ -3188,26 +3197,28 @@ html.is-cinematic-ready .film-host {
 /* ---------- Narrow screens ---------- */
 
 @media (max-width: 900px) {
+  /* On narrow screens the pills take the whole top line, so the name and
+     place drop below them, in the column, and the pages start under them. */
+  .showcase-masthead {
+    position: static;
+    min-height: 0;
+    padding: calc(var(--showcase-gutter) + 56px) var(--showcase-gutter) 0;
+  }
+
   .showcase-index {
     grid-template-columns: 1fr;
-    padding-block-start: calc(var(--showcase-gutter) + 56px);
+    padding-block-start: 24px;
   }
 
   .showcase-resume {
     grid-template-columns: 1fr;
     padding-inline-end: var(--showcase-gutter);
-    padding-block-start: calc(var(--showcase-gutter) + 56px);
+    padding-block-start: 24px;
   }
 
   .showcase-resume__intro {
     position: static;
     max-height: none;
-  }
-
-  .showcase-masthead {
-    position: static;
-    grid-row: 1;
-    min-height: 0;
   }
 
   .showcase-list__thumb {
@@ -3226,7 +3237,7 @@ html.is-cinematic-ready .film-host {
   .showcase-project {
     grid-template-columns: 1fr;
     padding-inline-end: var(--showcase-gutter);
-    padding-block-start: calc(var(--showcase-gutter) + 56px);
+    padding-block-start: 24px;
   }
 
   .showcase-project__story {
@@ -3568,6 +3579,8 @@ html.is-cinematic-ready .film-host {
     /* The switcher moves out of the way at this width, so the reserved
        right-hand gutter would only waste the screen. */
     padding-inline-end: var(--showcase-gutter);
+    /* Under the name and place, which clear the pills. */
+    padding-block-start: 24px;
   }
 
   .showcase-contact__submit {

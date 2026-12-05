@@ -13,6 +13,7 @@ import type { SceneJob } from "./scenes/types";
 import { BackdropTintContext } from "./lib/backdropTint";
 import { selectHasCredits } from "./lib/credits";
 import { useShowcaseProjects } from "./lib/useShowcaseProjects";
+import { SourceMarkedName } from "../../components/ui/SourceMarkedName";
 
 const DEFAULT_TINT = "#6f7787";
 
@@ -162,6 +163,30 @@ function ShowcaseFooter() {
   );
 }
 
+/** "Glendale, CA 91208" -> "Glendale, CA": the header shows the city, not the postal code. */
+const withoutPostalCode = (place: string) => place.replace(/\s*\d{5}(?:-\d{4})?\s*$/, "");
+
+/**
+ * Name and place, top left on the pills' line, on every page that has the
+ * footer. The name goes home. It is the page's h1 on the home page only;
+ * every other page has a heading of its own.
+ */
+function ShowcaseMasthead({ name, place, isHome }: { name: string; place?: string; isHome: boolean }) {
+  const Name = isHome ? "h1" : "p";
+  return (
+    <header className="showcase-masthead">
+      <Name className="showcase-masthead__name">
+        {/* The label keeps the name whole for screen readers; the colored
+            initials split it into spans. */}
+        <Link to="/" aria-label={`${name}, home`}>
+          <SourceMarkedName name={name} />
+        </Link>
+      </Name>
+      {place ? <p className="showcase-masthead__place">{withoutPostalCode(place)}</p> : null}
+    </header>
+  );
+}
+
 /** Shell of the redesigned portfolio: atmosphere, pills, and the page. */
 export function ShowcaseLayout() {
   const [tint, setTintState] = useState(DEFAULT_TINT);
@@ -261,6 +286,13 @@ export function ShowcaseLayout() {
           />
         ) : null}
         <ShowcaseNav />
+        {onCinematic || onFilm ? null : (
+          <ShowcaseMasthead
+            name={release?.profile.name ?? "Harma Davtian"}
+            place={release?.profile.location}
+            isHome={pathname === "/"}
+          />
+        )}
         <main id="showcase-main" className="showcase__main">
           <Outlet />
         </main>
