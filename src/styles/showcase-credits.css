@@ -1,129 +1,19 @@
-/* The Credits page (HD-24): the title on the left edge, the categories in a
-   left column, and the chosen category's credits beside them. Same gutters as
-   the resume, clear of the scene switcher in the bottom-right corner. */
+/* The Credits page (HD-24). It is laid out on the resume's classes (see
+   .showcase-resume in showcase.css): the title and categories in the sticky
+   left column, the chosen category on the veil. Only what the resume has no
+   counterpart for is here. */
 
-.showcase-credits {
-  display: grid;
-  align-content: start;
-  gap: clamp(24px, 4vh, 44px);
-  padding-inline: var(--showcase-gutter);
-  padding-inline-end: calc(var(--showcase-gutter) + 260px);
-  /* The footer follows, so only a little room below. */
-  padding-block: calc(var(--showcase-gutter) + 36px) clamp(24px, 4vh, 48px);
-}
-
-.showcase-credits__title {
-  margin: 0;
-  font-family: var(--showcase-display);
-  font-size: clamp(28px, 4.5vw, 60px);
-  font-weight: 700;
-  line-height: 0.9;
-  letter-spacing: 0.01em;
-  text-transform: uppercase;
-  color: var(--showcase-ink);
-}
-
-.showcase-credits__body {
-  display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-  gap: clamp(20px, 3vw, 56px);
-  align-items: start;
-}
-
-/* ---------- Category column ---------- */
-
-.showcase-credits__categories {
-  position: sticky;
-  top: calc(var(--showcase-gutter) + 56px);
-}
-
-.showcase-credits__categories ul {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.showcase-credits__categories a {
-  display: block;
-  padding: 10px 14px;
-  border-left: 2px solid transparent;
-  font-family: var(--showcase-mono);
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--showcase-ink-quiet);
-  text-decoration: none;
-  background: rgba(10, 12, 16, 0.42);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-}
-
-.showcase-credits__categories a:hover {
-  color: var(--showcase-ink);
-  background: rgba(10, 12, 16, 0.62);
-}
-
+/* The category you are on, filled like a hovered jump link. */
 .showcase-credits__categories a[aria-current="page"] {
-  color: var(--showcase-ink);
-  border-left-color: var(--showcase-ink);
-  background: rgba(10, 12, 16, 0.72);
+  color: #15161a;
+  background: var(--showcase-ink);
 }
 
-.showcase-credits__categories a:focus-visible {
-  outline: 2px solid var(--showcase-ink);
-  outline-offset: 2px;
-}
-
-/* ---------- The chosen category ---------- */
-
-/* The same soft veil as the resume's record, so the text stays readable
-   over the scenes behind. */
-.showcase-credits__panel {
-  display: grid;
-  gap: 28px;
-  max-width: 860px;
-  padding: clamp(24px, 4vh, 40px) clamp(20px, 3vw, 40px);
-  background: rgba(10, 12, 16, 0.58);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(244, 241, 236, 0.1);
-}
-
-.showcase-credits__category {
-  margin: 0;
-  font-family: var(--showcase-mono);
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: var(--showcase-ink-quiet);
-}
-
-.showcase-credits__list {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.showcase-credits__item {
-  display: grid;
-  gap: 18px;
-  padding-block: 22px;
-  border-top: 1px solid rgba(244, 241, 236, 0.1);
-}
-
-.showcase-credits__item:first-child {
-  padding-top: 0;
-  border-top: 0;
-}
-
+/* A credit with an image: the image to the left of its text. */
 .showcase-credits__item.has-image {
   grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
   align-items: start;
+  gap: clamp(16px, 2vw, 28px);
 }
 
 .showcase-credits__image {
@@ -137,25 +27,15 @@
 
 .showcase-credits__text {
   display: grid;
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
 }
 
-.showcase-credits__name {
-  margin: 0;
-  font-family: var(--showcase-display);
-  font-size: clamp(22px, 2.2vw, 28px);
-  font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--showcase-ink);
-}
-
+/* The same text as the resume's bullets. */
 .showcase-credits__description {
+  max-width: 72ch;
   font-size: 14px;
   line-height: 1.6;
-  color: var(--showcase-ink-quiet);
 }
 
 .showcase-credits__description p {
@@ -172,60 +52,24 @@
   padding-left: 1.2em;
 }
 
-.showcase-credits__description a,
-.showcase-credits__link {
+.showcase-credits__description a {
   color: var(--showcase-ink);
   text-decoration: underline;
-  text-decoration-color: var(--showcase-ink-dim);
+  text-decoration-color: rgba(244, 241, 236, 0.35);
   text-underline-offset: 3px;
 }
 
-.showcase-credits__description a:hover,
-.showcase-credits__link:hover {
+.showcase-credits__description a:hover {
   text-decoration-color: currentColor;
 }
 
 .showcase-credits__link {
   justify-self: start;
-  font-family: var(--showcase-mono);
-  font-size: 12px;
-  letter-spacing: 0.04em;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-/* ---------- Narrow screens ---------- */
-
-/* The categories become a row of tabs above the credits, and the switcher
-   no longer needs the right-hand space. */
-@media (max-width: 899px) {
-  .showcase-credits {
-    padding-inline-end: var(--showcase-gutter);
-    padding-top: calc(var(--showcase-gutter) + 64px);
-  }
-
-  .showcase-credits__body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .showcase-credits__categories {
-    position: static;
-  }
-
-  .showcase-credits__categories ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .showcase-credits__categories a {
-    border-left: 0;
-    border-bottom: 2px solid transparent;
-  }
-
-  .showcase-credits__categories a[aria-current="page"] {
-    border-bottom-color: var(--showcase-ink);
-  }
-
+@media (max-width: 600px) {
   .showcase-credits__item.has-image {
     grid-template-columns: minmax(0, 1fr);
   }
