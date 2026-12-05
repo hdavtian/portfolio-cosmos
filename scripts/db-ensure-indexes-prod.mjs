@@ -11,7 +11,7 @@ const { uri, dbName, host } = productionMongo("db:ensure-indexes-prod");
 const collections = [
   "education", "certifications", "links", "technologies", "experiences",
   "portfolioCores", "portfolioEntries", "moonPortfolioMappings", "aboutDeckSlides", "pathTravelMessages",
-  "guidedTours", "cosmosPlanets",
+  "guidedTours", "cosmosPlanets", "creditCategories", "credits",
 ];
 
 const script = `

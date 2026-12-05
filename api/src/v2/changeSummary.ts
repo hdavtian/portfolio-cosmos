@@ -56,6 +56,8 @@ const COLLECTIONS: Record<string, CollectionWording> = {
   pathTravelMessages: { singular: "ride message", plural: "ride messages", label: field("textContent") },
   guidedTours: { singular: "tour", plural: "tours", label: field("name") },
   cosmosPlanets: { singular: "planet", plural: "planets", label: field("cosmicName") },
+  creditCategories: { singular: "credit category", plural: "credit categories", label: field("name") },
+  credits: { singular: "credit", plural: "credits", label: field("title") },
 };
 
 const SINGLETON_NAMES: Record<string, string> = {

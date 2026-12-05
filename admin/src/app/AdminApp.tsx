@@ -26,6 +26,7 @@ import { PortfolioEntryEditPage } from "../pages/PortfolioEntryEditPage";
 import { PathMessageEditPage } from "../pages/PathMessageEditPage";
 import { TaggingPage } from "../pages/TaggingPage";
 import { TechnologiesPage } from "../pages/TechnologiesPage";
+import { CreditsPage } from "../pages/CreditsPage";
 
 export function AdminApp() {
   // Admin data is never persisted to localStorage and never served stale: an
@@ -77,6 +78,9 @@ export function AdminApp() {
             <Route path="portfolioCores/:slug" element={<PortfolioCoreEditPage />} />
             <Route path="pathTravelMessages/:slug" element={<PathMessageEditPage />} />
             <Route path="technologies" element={<TechnologiesPage />} />
+            {/* HD-24: credits and their categories are ordered on one screen. */}
+            <Route path="credits" element={<CreditsPage />} />
+            <Route path="creditCategories" element={<Navigate to="/credits" replace />} />
             {/* HD-4. Not a content collection, so these are declared by hand
                 rather than generated from ENTITY_DEFINITIONS below. */}
             <Route path="contactSubmissions" element={<ContactSubmissionsPage />} />

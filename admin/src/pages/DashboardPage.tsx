@@ -19,6 +19,7 @@ const COUNTED = [
   { key: "technologies", label: "Technologies" },
   { key: "aboutDeckSlides", label: "About slides" },
   { key: "pathTravelMessages", label: "Path messages" },
+  { key: "credits", label: "Credits" },
   { key: "media", label: "Media" },
 ] as const;
 

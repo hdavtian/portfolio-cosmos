@@ -9,7 +9,9 @@ import { TextBoxComponent } from "@syncfusion/ej2-react-inputs";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { CommentEditor } from "../components/CommentEditor";
 import { FormField } from "../components/FormField";
+import { MediaPicker } from "../components/MediaPicker";
 import { useStatus } from "../lib/status";
 import { suggestSlug, type EntityDefinition } from "../entities/definitions";
 import { useReferenceOptions } from "../entities/references";
@@ -310,6 +312,18 @@ function EntityEditor({ definition, initial, initialVersion, updatedBy, isNew }:
                       .filter(Boolean),
                   )
                 }
+              />
+            ) : field.kind === "html" ? (
+              <CommentEditor
+                value={String(draft[field.key] ?? "")}
+                placeholder=""
+                onChange={(html) => setField(field.key, html)}
+              />
+            ) : field.kind === "media" ? (
+              <MediaPicker
+                value={String(draft[field.key] ?? "") || undefined}
+                onChange={(mediaId) => setField(field.key, mediaId)}
+                onClear={() => setField(field.key, "")}
               />
             ) : field.kind === "reference" ? (
               <DropDownListComponent

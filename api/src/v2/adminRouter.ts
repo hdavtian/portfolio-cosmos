@@ -10,7 +10,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { createRequireAuth } from "../auth/requireAuth.js";
 import { getDb } from "./db.js";
-import { sanitizeImageComments } from "./imageComments.js";
+import { sanitizeComment, sanitizeImageComments } from "./imageComments.js";
 import { EntityRepository } from "./entityRepository.js";
 import { ApiError, asyncHandler, parseOrThrow } from "./http.js";
 import { createAdminContactRouter } from "./contact/adminContactRouter.js";
@@ -32,6 +32,8 @@ const SEARCHABLE_FIELDS: Partial<Record<CollectionName, readonly string[]>> = {
   guidedTours: ["slug", "name", "description"],
   cosmosPlanets: ["slug", "cosmicName", "description"],
   moonPortfolioMappings: ["slug", "experienceSlug"],
+  creditCategories: ["slug", "name"],
+  credits: ["slug", "title", "linkLabel", "url"],
 };
 
 const versionSchema = z.object({
@@ -146,7 +148,22 @@ export function createAdminRouter({ cookieSecret }: { cookieSecret: string }): R
     const schema = collectionSchemas[name];
     const base = `/${name}`;
     // Image comments are rich text (HD-14), cleaned to a short list of tags.
-    const clean = <T>(content: T): T => (name === "portfolioEntries" ? sanitizeImageComments(content) : content);
+    const clean = <T>(content: T): T => {
+      if (name === "portfolioEntries") return sanitizeImageComments(content);
+      // A credit's description is rich text (HD-24): cleaned like an image
+      // comment, and still required once only the allowed formatting is left.
+      if (name === "credits") {
+        const credit = content as T & { description: string };
+        const description = sanitizeComment(credit.description);
+        if (!description) {
+          throw ApiError.badRequest("A description is required", [
+            { path: "description", message: "A description is required" },
+          ]);
+        }
+        return { ...credit, description };
+      }
+      return content;
+    };
 
     router.get(
       base,
