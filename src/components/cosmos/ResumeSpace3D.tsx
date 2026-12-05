@@ -80,6 +80,17 @@ import type { ResumeSpace3DProps, SceneRef } from "./ResumeSpace3D.types";
 // Import our new cosmic systems
 import type { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { LatticeFocusPass, setFocused } from "./latticeFocusPass";
+import {
+  CORE_LABEL_AT,
+  LATTICE_FORM,
+  createLatticeSparks,
+  formationBody,
+  formationProgress,
+  latticeFormationSchedule,
+  updateLatticeSparks,
+  type LatticeFormationSlot,
+  type LatticeSparks,
+} from "./skillsLatticeFormation";
 import type { OverlayContent } from "../CosmicContentOverlay";
 import {
   COSMIC_AUDIO_TRACKS,
@@ -1902,11 +1913,15 @@ type SkillsLatticeNodeRecord = {
   /** The name over the node, hidden while another system is in focus. */
   labelObject?: THREE.Object3D;
   lineInfluence: number;
+  /** When this node forms during the arrival build (HD-20). */
+  formation: LatticeFormationSlot;
 };
 
 type SkillsLatticeLinkSegment = {
   from: THREE.Vector3;
   to: THREE.Vector3;
+  /** The link shows (and carries packets) once this node has formed. */
+  formation: LatticeFormationSlot;
 };
 
 type SkillsLatticeLineGroup = {
@@ -1914,6 +1929,8 @@ type SkillsLatticeLineGroup = {
   material: THREE.LineBasicMaterial;
   kind: "ring" | "skill";
   category?: string;
+  /** Per link, in the order written: when it may be drawn. */
+  formations: LatticeFormationSlot[];
 };
 
 type SkillsLatticeArcRecord = {
@@ -5147,10 +5164,22 @@ export default function ResumeSpace3D({
   const skillsLatticeEntrySequenceRef = useRef<{
     active: boolean;
     raf: number | null;
+    /** "Skip animation": the flight jumps to its end. */
+    skip: boolean;
   }>({
     active: false,
     raf: null,
+    skip: false,
   });
+  // The arrival build (HD-20). "waiting" until the camera is inside the
+  // shell, then "running" from startedAt; "done" shows everything.
+  const skillsLatticeFormationRef = useRef<{
+    state: "done" | "waiting" | "running";
+    startedAt: number;
+    endMs: number;
+  }>({ state: "done", startedAt: 0, endMs: 0 });
+  const [skillsLatticeForming, setSkillsLatticeForming] = useState(false);
+  const skillsLatticeSparksRef = useRef<LatticeSparks | null>(null);
   const skillsLatticePrevStateRef = useRef<{
     followingSpaceship: boolean;
     shipVisible: boolean;
@@ -8670,6 +8699,11 @@ export default function ResumeSpace3D({
       }
       stopOrbitalPortfolioToneSequence();
       entrySeq.active = false;
+      entrySeq.skip = false;
+      // Leaving mid-build: a later return (in place) shows it whole.
+      skillsLatticeFormationRef.current.state = "done";
+      setSkillsLatticeForming(false);
+      if (skillsLatticeSparksRef.current) skillsLatticeSparksRef.current.points.visible = false;
       skillsLatticeNodeLabelsRef.current.forEach((label) => {
         label.visible = false;
       });
@@ -9050,15 +9084,23 @@ export default function ResumeSpace3D({
       entrySeq.raf = null;
     }
     entrySeq.active = true;
+    entrySeq.skip = false;
     skillsLatticeHomeViewRef.current = null;
+    // The lattice builds itself once the camera is inside the shell (see the
+    // lattice frame loop); reduced motion shows it whole.
+    const reduceMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    skillsLatticeFormationRef.current.state = reduceMotion ? "done" : "waiting";
+    setSkillsLatticeForming(!reduceMotion);
 
     const tick = () => {
       if (!skillsLatticeEntrySequenceRef.current.active) return;
-      const t = THREE.MathUtils.clamp(
-        (performance.now() - startedAt) / durationMs,
-        0,
-        1,
-      );
+      const t = skillsLatticeEntrySequenceRef.current.skip
+        ? 1
+        : THREE.MathUtils.clamp(
+            (performance.now() - startedAt) / durationMs,
+            0,
+            1,
+          );
       if (t < 0.38) {
         const u = t / 0.38;
         const s = 1 - Math.pow(1 - u, 2.6);
@@ -9082,6 +9124,7 @@ export default function ResumeSpace3D({
       if (t >= 1) {
         skillsLatticeEntrySequenceRef.current.active = false;
         skillsLatticeEntrySequenceRef.current.raf = null;
+        skillsLatticeEntrySequenceRef.current.skip = false;
         controls.enabled = true;
         skillsLatticeHomeViewRef.current = {
           cam: cam.clone(),
@@ -9095,7 +9138,14 @@ export default function ResumeSpace3D({
         toneRuntime.motifIndex =
           Math.floor(Math.random() * SKILLS_LATTICE_TONE_MOTIFS_HZ.length) %
           Math.max(1, SKILLS_LATTICE_TONE_MOTIFS_HZ.length);
-        toneRuntime.nextEventAtMs = performance.now() + 160;
+        // The core accents wait until the build has finished.
+        const formation = skillsLatticeFormationRef.current;
+        toneRuntime.nextEventAtMs =
+          formation.state === "done"
+            ? performance.now() + 160
+            : formation.state === "running"
+              ? formation.startedAt + formation.endMs + 600
+              : performance.now() + formation.endMs + 600;
         toneRuntime.accentCoreIndex = -1;
         toneRuntime.accentNodeLabel = "";
         toneRuntime.accentColorHex = activeSkillsLatticeTonePreset.accentColor;
@@ -9188,6 +9238,42 @@ export default function ResumeSpace3D({
     skillsLatticeSelectedNodeRef.current = null;
     setSkillsLatticeSelection(null);
   }, []);
+
+  // "Skip animation": the lattice shows whole at once, as it did before the
+  // build existed, and the entry flight jumps to its end.
+  const skipSkillsLatticeFormation = useCallback(() => {
+    skillsLatticeFormationRef.current.state = "done";
+    setSkillsLatticeForming(false);
+    const entrySeq = skillsLatticeEntrySequenceRef.current;
+    if (entrySeq.active) entrySeq.skip = true;
+    const toneRuntime = orbitalPortfolioToneRuntimeRef.current;
+    if (toneRuntime.enabled) toneRuntime.nextEventAtMs = performance.now() + 160;
+  }, []);
+
+  // Replays the build from inside the lattice (Console → Tools).
+  const replaySkillsLatticeFormation = useCallback(() => {
+    if (!skillsLatticeActiveRef.current) {
+      shipLog("latticeReform(): fly into the Skills lattice first", "error");
+      return;
+    }
+    skillsLatticeSelectedNodeRef.current = null;
+    setSkillsLatticeSelection(null);
+    skillsLatticeFormationRef.current.state = "running";
+    skillsLatticeFormationRef.current.startedAt = performance.now();
+    setSkillsLatticeForming(true);
+    const toneRuntime = orbitalPortfolioToneRuntimeRef.current;
+    toneRuntime.nextEventAtMs =
+      performance.now() + skillsLatticeFormationRef.current.endMs + 600;
+    shipLog("Skills lattice: replaying the build", "info");
+  }, [shipLog]);
+
+  useEffect(() => {
+    const win = window as unknown as Record<string, unknown>;
+    win.latticeReform = replaySkillsLatticeFormation;
+    return () => {
+      if (win.latticeReform === replaySkillsLatticeFormation) delete win.latticeReform;
+    };
+  }, [replaySkillsLatticeFormation]);
 
   const cancelAboutMemorySquareEntrySequence = useCallback(() => {
     const seq = aboutMemorySquareEntrySequenceRef.current;
@@ -10047,6 +10133,12 @@ export default function ResumeSpace3D({
         label: "shadowSD()",
         hint: "Lock camera to Star Destroyer",
         onRun: () => invoke("shadowSD"),
+      },
+      {
+        id: "lattice-reform",
+        label: "latticeReform()",
+        hint: "Replay the Skills lattice build (from inside the lattice)",
+        onRun: () => invoke("latticeReform"),
       },
       {
         id: "unshadow-sd",
@@ -12630,14 +12722,33 @@ export default function ResumeSpace3D({
 
     const tick = () => {
       syncFocus();
-      if (skillsLatticeActiveRef.current) {
+      // Also runs during the entry flight, so the build can start as soon as
+      // the camera is inside the shell (HD-20).
+      const entering = skillsLatticeEntrySequenceRef.current.active;
+      if (skillsLatticeActiveRef.current || entering) {
         const nowMs = performance.now();
         const dt = Math.min((nowMs - lastTickMs) / 1000, 0.05);
         lastTickMs = nowMs;
         const t = nowMs * 0.001;
         const toneRuntime = orbitalPortfolioToneRuntimeRef.current;
+        const formation = skillsLatticeFormationRef.current;
+        if (
+          formation.state === "running" &&
+          nowMs - formation.startedAt >= formation.endMs
+        ) {
+          formation.state = "done";
+          setSkillsLatticeForming(false);
+        }
+        const building = formation.state !== "done";
+        const formElapsedMs =
+          formation.state === "running" ? nowMs - formation.startedAt : -1;
+        const progressOf = (slot: LatticeFormationSlot) =>
+          building ? formationProgress(slot, formElapsedMs) : 1;
         const selected = skillsLatticeSelectedNodeRef.current;
-        const hovered = skillsLatticeActiveRef.current ? skillsLatticeHoverNodeRef.current : null;
+        const hovered =
+          skillsLatticeActiveRef.current && !building
+            ? skillsLatticeHoverNodeRef.current
+            : null;
         const plasmaActive = !!selected;
         const categoryNodes = skillsLatticeNodesRef.current.filter(
           (n) => n.nodeType === "category",
@@ -12714,6 +12825,7 @@ export default function ResumeSpace3D({
         const shellEdgeMat = skillsLatticeEnvelopeEdgeMatRef.current;
         const shell = skillsLatticeEnvelopeRef.current;
         let latticeInternalsVisible = true;
+        let showNodeLabels = false;
         if (camera && shellMat && shellEdgeMat && shell) {
           if (shell.material !== shellMat) {
             shell.material = shellMat;
@@ -12728,7 +12840,7 @@ export default function ResumeSpace3D({
             skillsLatticeEnvelopeRadiusRef.current,
           );
           const distance = camera.position.distanceTo(shellCenter);
-          if (distance > shellRadius * 1.14) {
+          if (!entering && distance > shellRadius * 1.14) {
             exitSkillsLattice({ restoreShip: false, clearSystem: false });
             raf = requestAnimationFrame(tick);
             return;
@@ -12741,6 +12853,10 @@ export default function ResumeSpace3D({
           const outsideT = 1 - insideT;
           const insideShell = insideT > 0.54;
           latticeInternalsVisible = insideShell;
+          if (insideShell && formation.state === "waiting") {
+            formation.state = "running";
+            formation.startedAt = nowMs;
+          }
           if (skillsLatticeEnvelopeInsideRef.current !== insideShell) {
             skillsLatticeEnvelopeInsideRef.current = insideShell;
             if (insideShell) {
@@ -12812,10 +12928,7 @@ export default function ResumeSpace3D({
                   (0.5 + 0.5 * Math.sin(t * 1.7 + idx * 1.3));
             });
           }
-          const showNodeLabels = insideT > 0.55;
-          skillsLatticeNodeLabelsRef.current.forEach((label) => {
-            label.visible = showNodeLabels;
-          });
+          showNodeLabels = insideT > 0.55;
         }
         let rippleRadius = -1;
         if (ripple.active) {
@@ -12848,8 +12961,17 @@ export default function ResumeSpace3D({
           const isSelected = selected?.mesh === node.mesh;
           const isHovered = hovered?.mesh === node.mesh;
           const isRelated = inSystem(node, selected) || isHovered;
-          if (node.labelObject && selected) {
-            node.labelObject.visible = node.labelObject.visible && isRelated;
+          const formed = progressOf(node.formation);
+          const body = formationBody(formed);
+          // Names (HD-20): a core's appears as it forms; a child's only while
+          // its system is in focus (its core or a relative was clicked) or
+          // under the pointer.
+          if (node.labelObject) {
+            node.labelObject.visible =
+              showNodeLabels &&
+              (node.nodeType === "category"
+                ? formed >= CORE_LABEL_AT && (!selected || isRelated)
+                : formed >= 1 && (isHovered || (!!selected && isRelated)));
           }
           // What stays sharp: the system's nodes and their names, and the
           // node under the pointer (halos are glows and may soften with the rest).
@@ -12862,13 +12984,16 @@ export default function ResumeSpace3D({
           if (toneBoost > 0) {
             node.mesh.scale.multiplyScalar(1 + toneBoost);
           }
+          if (body < 1) node.mesh.scale.multiplyScalar(Math.max(0.001, body));
+          node.mesh.visible = body > 0;
           const bodyMat = node.mesh.material as THREE.MeshBasicMaterial;
           const baseNodeOpacity = node.nodeType === "category" ? 0.9 : 0.82;
-          bodyMat.opacity = latticeInternalsVisible
-            ? isRelated
-              ? baseNodeOpacity + toneAccentT * 0.26
-              : 0.12
-            : 0;
+          bodyMat.opacity =
+            (latticeInternalsVisible
+              ? isRelated
+                ? baseNodeOpacity + toneAccentT * 0.26
+                : 0.12
+              : 0) * body;
           if (plasmaActive) {
             const baseColor =
               node.nodeType === "category"
@@ -12927,8 +13052,21 @@ export default function ResumeSpace3D({
               0.9,
             );
             if (!latticeInternalsVisible) hMat.opacity = 0;
+            hMat.opacity *= body;
           }
         });
+        const sparks = skillsLatticeSparksRef.current;
+        if (sparks) {
+          sparks.points.visible = building && latticeInternalsVisible;
+          if (sparks.points.visible) {
+            const nodes = skillsLatticeNodesRef.current;
+            updateLatticeSparks(
+              sparks,
+              (i) => progressOf(nodes[i].formation),
+              (i) => nodes[i].mesh.position,
+            );
+          }
+        }
         skillsLatticeLineGroupsRef.current.forEach((group, idx) => {
           const wave = 0.3 + 0.14 * Math.sin(t * 1.15 + idx * 0.68);
           const isRelated =
@@ -12942,6 +13080,21 @@ export default function ResumeSpace3D({
           group.material.opacity = latticeInternalsVisible
             ? THREE.MathUtils.clamp(baseOpacity + rippleBoost, 0.04, 0.9)
             : 0;
+          // While building, draw only the links whose nodes have formed
+          // (they were written in formation order).
+          const lineGeom = (group.object as THREE.LineSegments).geometry;
+          if (building) {
+            let shown = 0;
+            while (
+              shown < group.formations.length &&
+              progressOf(group.formations[shown]) >= 1
+            ) {
+              shown += 1;
+            }
+            lineGeom.setDrawRange(0, shown * 2);
+          } else if (lineGeom.drawRange.count !== Infinity) {
+            lineGeom.setDrawRange(0, Infinity);
+          }
           if (plasmaActive) {
             const lineBase = group.kind === "ring" ? 0x66c6ff : 0x9ad9ff;
             const linePlasma = 0xce93ff;
@@ -12990,7 +13143,10 @@ export default function ResumeSpace3D({
             flowPos.lerpVectors(seg.from, seg.to, p);
             attr.setXYZ(i, flowPos.x, flowPos.y, flowPos.z);
             if (colorAttr) {
-              if (plasmaActive) {
+              if (building && progressOf(seg.formation) < 1) {
+                // Not formed yet: additive black is invisible.
+                flowColor.setRGB(0, 0, 0);
+              } else if (plasmaActive) {
                 const hue = THREE.MathUtils.euclideanModulo(
                   meta.hue +
                     t * meta.hueDrift +
@@ -13690,6 +13846,8 @@ export default function ResumeSpace3D({
     const pickNodeAtPointer = (clientX: number, clientY: number) => {
       const camera = sceneRef.current.camera;
       if (!camera || !skillsLatticeActiveRef.current) return null;
+      // Nodes can't be picked while the lattice is still building.
+      if (skillsLatticeFormationRef.current.state !== "done") return null;
       const rect = mount.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       const pointer = new THREE.Vector2(
@@ -18900,15 +19058,28 @@ export default function ResumeSpace3D({
         .map((company) => `Used at ${company}`);
     };
 
-    // Category ring links.
+    // When each node forms on arrival (HD-20). Children are counted in the
+    // order placeChildren visits them, which is the order of their links.
+    const countBeneath = (node: TechStackTreeNode): number =>
+      node.children.reduce((sum, child) => sum + 1 + countBeneath(child), 0);
+    const formationPlan = latticeFormationSchedule(categoryEntries.map(countBeneath));
+    skillsLatticeFormationRef.current.endMs = formationPlan.endMs;
+
+    // Category ring links. Link i joins core i to core i+1 and shows once the
+    // later of the two has formed (the last link closes the ring).
+    const ringFormations: LatticeFormationSlot[] = [];
     {
       const linePoints: number[] = [];
       categoryPositions.forEach((pos, i) => {
-        const next = categoryPositions[(i + 1) % categoryPositions.length];
+        const nextIdx = (i + 1) % categoryPositions.length;
+        const next = categoryPositions[nextIdx];
         linePoints.push(pos.x, pos.y, pos.z, next.x, next.y, next.z);
+        const formation = formationPlan.cores[Math.max(i, nextIdx)];
+        ringFormations.push(formation);
         latticeLinkSegments.push({
           from: pos.clone(),
           to: next.clone(),
+          formation,
         });
       });
       const geom = new THREE.BufferGeometry();
@@ -18931,6 +19102,7 @@ export default function ResumeSpace3D({
         object: lines,
         material: ringMat,
         kind: "ring",
+        formations: ringFormations,
       });
       skillsLatticeRoot.add(lines);
     }
@@ -18985,6 +19157,7 @@ export default function ResumeSpace3D({
         ],
         halo: catHalo ?? undefined,
         lineInfluence: idx,
+        formation: formationPlan.cores[idx],
       });
 
       const catLabel = createLabel(category, `${branchNames.length} skills`);
@@ -18998,6 +19171,8 @@ export default function ResumeSpace3D({
       // All links in this branch share one line group, so selecting any node
       // in the branch lights the whole branch (as categories did before).
       const skillLinePoints: number[] = [];
+      const skillLineFormations: LatticeFormationSlot[] = [];
+      let childOrder = 0;
 
       // Children orbit their parent. Depth 2 keeps the original ring around the
       // core; deeper levels use smaller rings tilted to face away from the
@@ -19080,6 +19255,8 @@ export default function ResumeSpace3D({
             skillsLatticeRoot.add(skillHalo);
           }
           const path = [...parentPath, child.name];
+          const formation = formationPlan.children[idx][childOrder];
+          childOrder += 1;
           const childNames = child.children.map((grandchild) => grandchild.name);
           const skillEvidence = findSkillEvidence(child.name);
           latticeNodes.push({
@@ -19102,6 +19279,7 @@ export default function ResumeSpace3D({
             ],
             halo: skillHalo ?? undefined,
             lineInfluence: idx + sIdx * 0.15 + (depth - 2) * 0.05,
+            formation,
           });
           const skillLabel = createLabel(child.name);
           skillLabel.userData.skillsLatticeLabel = true;
@@ -19111,9 +19289,11 @@ export default function ResumeSpace3D({
           skillsLatticeRoot.add(skillLabel);
           skillsLatticeNodeLabelsRef.current.push(skillLabel);
           skillLinePoints.push(parentPos.x, parentPos.y, parentPos.z, sPos.x, sPos.y, sPos.z);
+          skillLineFormations.push(formation);
           latticeLinkSegments.push({
             from: parentPos.clone(),
             to: sPos.clone(),
+            formation,
           });
           placeChildren(child, sPos, parentPos, depth + 1, path, orderSeed + sIdx + 1);
         });
@@ -19141,6 +19321,7 @@ export default function ResumeSpace3D({
         material: skillMatRef,
         kind: "skill",
         category,
+        formations: skillLineFormations,
       });
       skillsLatticeRoot.add(skillLines);
     });
@@ -19152,6 +19333,19 @@ export default function ResumeSpace3D({
     // internals remain gated behind SKILLS_LATTICE_LAYER.
     latticeEnvelope.layers.enable(0);
     latticeEnvelopeEdges.layers.enable(0);
+    // Sparks that fly in and form each node on arrival (HD-20).
+    {
+      const sparks = createLatticeSparks(
+        latticeNodes.length,
+        (i) =>
+          latticeNodes[i].nodeType === "category"
+            ? { count: LATTICE_FORM.coreSparks, radius: LATTICE_FORM.coreSparkRadius }
+            : { count: LATTICE_FORM.childSparks, radius: LATTICE_FORM.childSparkRadius },
+        SKILLS_LATTICE_LAYER,
+      );
+      if (sparks) skillsLatticeRoot.add(sparks.points);
+      skillsLatticeSparksRef.current = sparks;
+    }
     // Data packets flowing along lattice links.
     if (latticeLinkSegments.length > 0) {
       const flowCount = Math.min(320, latticeLinkSegments.length * 3);
@@ -21769,6 +21963,8 @@ export default function ResumeSpace3D({
       skillsLatticeArcRecordsRef.current = [];
       skillsLatticeFlowPointsRef.current = null;
       skillsLatticeFlowMetaRef.current = [];
+      skillsLatticeSparksRef.current = null;
+      skillsLatticeFormationRef.current.state = "done";
       skillsLatticeEnvelopeRef.current = null;
       skillsLatticeEnvelopeMatRef.current = null;
       skillsLatticeEnvelopeEdgeMatRef.current = null;
@@ -24527,6 +24723,33 @@ export default function ResumeSpace3D({
             />
           )}
 
+          {skillsLatticeForming && (
+            <button
+              type="button"
+              onClick={skipSkillsLatticeFormation}
+              style={{
+                position: "fixed",
+                left: "50%",
+                bottom: 54,
+                transform: "translateX(-50%)",
+                zIndex: 1116,
+                borderRadius: 8,
+                border: "1px solid rgba(120, 210, 255, 0.48)",
+                background: "rgba(6, 16, 32, 0.82)",
+                color: "#d6efff",
+                padding: "8px 14px",
+                fontFamily: "'Rajdhani', sans-serif",
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: 0.8,
+                textTransform: "uppercase",
+                cursor: "pointer",
+                backdropFilter: "blur(6px)",
+              }}
+            >
+              Skip animation
+            </button>
+          )}
           {skillsLatticeActive && (
             <div
               style={{
