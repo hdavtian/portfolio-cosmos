@@ -257,9 +257,6 @@ export function ShowcaseLayout() {
             onShowing={setSceneShowing}
           />
         ) : null}
-        <a href="#showcase-main" className="skip-link">
-          Skip to main content
-        </a>
         <ShowcaseNav />
         <main id="showcase-main" className="showcase__main">
           <Outlet />
