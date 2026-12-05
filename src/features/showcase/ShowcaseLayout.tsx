@@ -171,10 +171,21 @@ const withoutPostalCode = (place: string) => place.replace(/\s*\d{5}(?:-\d{4})?\
  * footer. The name goes home. It is the page's h1 on the home page only;
  * every other page has a heading of its own.
  */
-function ShowcaseMasthead({ name, place, isHome }: { name: string; place?: string; isHome: boolean }) {
+function ShowcaseMasthead({
+  name,
+  place,
+  isHome,
+  pinned,
+}: {
+  name: string;
+  place?: string;
+  isHome: boolean;
+  /** Stays on screen as the page scrolls, beside a left column that does too (wide screens). */
+  pinned: boolean;
+}) {
   const Name = isHome ? "h1" : "p";
   return (
-    <header className="showcase-masthead">
+    <header className={`showcase-masthead${pinned ? " is-pinned" : ""}`}>
       <Name className="showcase-masthead__name">
         {/* The label keeps the name whole for screen readers; the colored
             initials split it into spans. */}
@@ -291,6 +302,7 @@ export function ShowcaseLayout() {
             name={release?.profile.name ?? "Harma Davtian"}
             place={release?.profile.location}
             isHome={pathname === "/"}
+            pinned={pathname === "/resume" || pathname === "/credits" || pathname.startsWith("/credits/")}
           />
         )}
         <main id="showcase-main" className="showcase__main">
