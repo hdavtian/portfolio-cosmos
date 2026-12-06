@@ -1,163 +1,17 @@
-/* Trial: physics on the homepage project list (see lib/listPhysics.ts). Each
-   effect is keyed off the list's data-lp attribute, so switching one off in
-   the picker removes it entirely. Rows move only by transforms. */
+/* Physics on the homepage project list (see lib/listPhysics.ts). Only set
+   up where there is a mouse and motion is welcome; the hook marks the list
+   with data-physics when it runs. */
 
-/* 1: the list leans with scroll speed. */
-.showcase-list[data-lp~="skew"] .showcase-list__item:not(.is-open) {
-  transform: skewY(var(--lp-skew, 0deg));
-}
-
-/* 8: a drum. The angle runs with the row's place in the viewport. */
-@property --lp-drum {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes lp-drum {
-  from { --lp-drum: -34deg; }
-  50% { --lp-drum: 0deg; }
-  to { --lp-drum: 34deg; }
-}
-
-.showcase-list[data-lp~="drum"] .showcase-list__item:not(.is-open) {
-  transform: perspective(1000px) rotateX(var(--lp-drum)) skewY(var(--lp-skew, 0deg));
-  animation: lp-drum linear both;
-  animation-timeline: view();
-}
-
-/* 2 and 6: rows trail the scroll, and move aside for the hovered one. */
-.showcase-list[data-lp~="trail"] .showcase-list__item,
-.showcase-list[data-lp~="push"] .showcase-list__item {
+/* Rows next to the hovered one move aside. */
+.showcase-list[data-physics] .showcase-list__item {
   translate: 0 var(--lp-y, 0px);
 }
 
-/* 3 and 5: the title drawn toward the cursor, or knocked sideways by static. */
-.showcase-list[data-lp~="magnet"] .showcase-list__link,
-.showcase-list[data-lp~="glitch"] .showcase-list__link {
-  translate: var(--lp-lx, 0px) var(--lp-ly, 0px);
-}
-
-/* 4: the preview sits off the cursor and trails it. */
-.showcase-list[data-lp~="follow"] .showcase-list__thumb {
+/* The preview sits off the cursor and trails it, tilting as it moves. */
+.showcase-list[data-physics] .showcase-list__link[data-follow] .showcase-list__thumb {
   left: 0;
   top: 0;
   transform: translate(36px, -50%);
   translate: var(--lp-fx, 0px) var(--lp-fy, 0px);
   rotate: var(--lp-tilt, 0deg);
-}
-
-/* 5: the color split widens with scroll speed. */
-.showcase-list[data-lp~="glitch"] .showcase-list__title {
-  text-shadow:
-    calc(var(--lp-glitch, 0) * -8px) 0 rgba(255, 60, 120, calc(var(--lp-glitch, 0) * 0.85)),
-    calc(var(--lp-glitch, 0) * 8px) 0 rgba(60, 200, 255, calc(var(--lp-glitch, 0) * 0.85));
-}
-
-/* 7: hidden until first seen, then the wake buzz the list already uses. */
-.showcase-list[data-lp~="appear"] .showcase-list__item:not([data-lp-seen]) .showcase-list__link {
-  opacity: 0;
-}
-
-.showcase-list[data-lp~="appear"] .showcase-list__item[data-lp-seen="new"] .showcase-list__link {
-  animation: showcase-wake 700ms steps(14, end) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .showcase-list[data-lp] .showcase-list__item,
-  .showcase-list[data-lp] .showcase-list__link,
-  .showcase-list[data-lp] .showcase-list__thumb {
-    transform: none;
-    translate: none;
-    rotate: none;
-    animation: none;
-    opacity: 1;
-  }
-}
-
-/* The temporary picker. */
-.list-fx-picker {
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
-  z-index: 1000;
-  font: 12px/1.4 var(--showcase-mono, monospace);
-  color: #f4f1ec;
-}
-
-.list-fx-picker summary {
-  cursor: pointer;
-  list-style: none;
-  padding: 8px 12px;
-  border: 1px solid #ffcc2e;
-  background: rgba(10, 10, 14, 0.92);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
-.list-fx-picker summary::-webkit-details-marker {
-  display: none;
-}
-
-.list-fx-picker__count {
-  display: inline-block;
-  min-width: 1.6em;
-  margin-left: 6px;
-  text-align: center;
-  color: #15161a;
-  background: #ffcc2e;
-}
-
-.list-fx-picker__panel {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  display: grid;
-  gap: 8px;
-  width: 300px;
-  padding: 12px;
-  border: 1px solid rgba(255, 204, 46, 0.6);
-  background: rgba(10, 10, 14, 0.96);
-}
-
-.list-fx-picker__option {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px;
-  align-items: start;
-  cursor: pointer;
-}
-
-.list-fx-picker__option input {
-  margin-top: 2px;
-  accent-color: #ffcc2e;
-}
-
-.list-fx-picker__option strong {
-  display: block;
-  font-weight: 600;
-}
-
-.list-fx-picker__option small {
-  display: block;
-  opacity: 0.65;
-}
-
-.list-fx-picker__actions {
-  display: flex;
-  gap: 8px;
-}
-
-.list-fx-picker__actions button {
-  flex: 1;
-  padding: 5px;
-  border: 1px solid rgba(244, 241, 236, 0.4);
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.list-fx-picker__actions button:hover {
-  border-color: #ffcc2e;
 }
