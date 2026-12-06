@@ -27,6 +27,19 @@ export interface Flyby {
    * `lasers` forces the pass to fire (true) or not (false); left out, it's by chance.
    */
   launch(options?: { lasers?: boolean; kind?: PassKind }): void;
+  /**
+   * An attack run on a point on screen (x and y from -1 to 1, as three.js
+   * projects them): the ship comes in over the viewer's shoulder toward it,
+   * holding its fire for fireAt(), then banks away. Replaces a pass that is
+   * flying. False if the ship isn't loaded yet.
+   */
+  attack(target: { x: number; y: number }): boolean;
+  /**
+   * A burst aimed at a point on screen, landing in `arriveIn` seconds with a
+   * flash. From the ship's guns while it is in view; otherwise from just off
+   * screen below the viewer, as if it were out of sight.
+   */
+  fireAt(target: { x: number; y: number }, arriveIn: number, bolts: number): void;
   /** Whether a pass is on screen. */
   readonly flying: boolean;
   /**
@@ -354,6 +367,8 @@ const MUZZLE_FLASH_S = 0.07;
 /** How far below the belly the guns sit, so bolts start outside the hull (world units). */
 const BELLY_CLEARANCE = 0.15;
 const BOLT_POOL = 16;
+/** How long an aimed bolt's impact flash lasts. */
+const IMPACT_S = 0.3;
 
 /*
  * In front of the text or behind it, by distance from the camera: nearer
@@ -491,7 +506,21 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
     group.add(core, sheath);
     group.visible = false;
     scene.add(group);
-    return { group, from: new THREE.Vector3(), direction: new THREE.Vector3(), side: 1, delay: 0, age: 0, active: false, launched: false };
+    return {
+      group,
+      from: new THREE.Vector3(),
+      direction: new THREE.Vector3(),
+      side: 1,
+      delay: 0,
+      age: 0,
+      active: false,
+      launched: false,
+      /** For an aimed bolt: where it lands, and seconds from the burst until it does. */
+      aim: null as THREE.Vector3 | null,
+      arriveAt: 0,
+      speed: BOLT_SPEED,
+      life: BOLT_LIFE_S,
+    };
   });
   const redGlow = glowTexture(THREE, ["rgba(255, 235, 225, 1)", "rgba(255, 80, 60, 0.6)", "rgba(255, 30, 20, 0)"]);
   const muzzleFlash = new THREE.Sprite(
@@ -499,6 +528,14 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
   );
   muzzleFlash.visible = false;
   scene.add(muzzleFlash);
+  // Where an aimed bolt lands: a red-white flash.
+  const impactFlash = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: redGlow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+  );
+  impactFlash.visible = false;
+  scene.add(impactFlash);
+  let impactLeft = 0;
+  let impactSize = 1;
   let flashLeft = 0;
   /** Where the flash sits on the ship, so it rides along with the guns instead of trailing behind. */
   const flashOnShip = new THREE.Vector3();
@@ -521,9 +558,16 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
       bolt.age = 0;
       bolt.active = true;
       bolt.launched = false;
+      bolt.aim = null;
+      bolt.speed = BOLT_SPEED;
+      bolt.life = BOLT_LIFE_S;
       bolt.group.visible = false;
     }
   };
+
+  /** A point on screen (-1..1), out at this distance from the camera. */
+  const onScreenAt = (target: { x: number; y: number }, distance: number) =>
+    new THREE.Vector3(target.x, target.y, 0.5).unproject(camera).normalize().multiplyScalar(distance);
 
   /*
    * A bolt leaves from the guns under the middle of the belly, just outside
@@ -532,13 +576,26 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
    * began: over a burst's stagger the ship flies on two or three of its own
    * lengths, and bolts placed at the start used to leave from far behind it.
    */
-  const launchBolt = (bolt: (typeof bolts)[number], current: Pass) => {
-    // The gun this bolt leaves from, on the ship, then in the world.
-    flashOnShip.set(bolt.side * halfWidth * 0.12, bellyY - BELLY_CLEARANCE, 0);
-    bolt.from.copy(flashOnShip).applyQuaternion(body.quaternion).add(current.position);
-    bolt.direction.copy(current.heading);
-    spreadAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-    bolt.direction.applyAxisAngle(spreadAxis, rand(0, BOLT_SPREAD)).normalize();
+  const launchBolt = (bolt: (typeof bolts)[number], current: Pass | null) => {
+    if (current) {
+      // The gun this bolt leaves from, on the ship, then in the world.
+      flashOnShip.set(bolt.side * halfWidth * 0.12, bellyY - BELLY_CLEARANCE, 0);
+      bolt.from.copy(flashOnShip).applyQuaternion(body.quaternion).add(current.position);
+    } else {
+      // Out of sight, just below and beside the viewer.
+      bolt.from.set(bolt.side * 6, -7, 4);
+    }
+    if (bolt.aim) {
+      // Straight at the mark, fast enough to land on time.
+      const distance = bolt.from.distanceTo(bolt.aim);
+      bolt.direction.copy(bolt.aim).sub(bolt.from).normalize();
+      bolt.life = Math.max(0.08, bolt.arriveAt - bolt.delay);
+      bolt.speed = distance / bolt.life;
+    } else {
+      bolt.direction.copy(current ? current.heading : worldUp);
+      spreadAxis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      bolt.direction.applyAxisAngle(spreadAxis, rand(0, BOLT_SPREAD)).normalize();
+    }
     bolt.launched = true;
     // Leaving the guns now: a brief flash there.
     muzzleFlash.position.copy(bolt.from);
@@ -552,20 +609,25 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
       const flight = bolt.age - bolt.delay;
       if (flight < 0) continue;
       if (!bolt.launched) {
-        // The pass ended before this one's turn: it never fires.
-        if (!pass) {
+        // The pass ended before this one's turn: it never fires (aimed bolts still do).
+        if (!pass && !bolt.aim) {
           bolt.active = false;
           continue;
         }
-        launchBolt(bolt, pass);
+        launchBolt(bolt, pass && aimedFromShip ? pass : bolt.aim ? null : pass);
       }
-      if (flight > BOLT_LIFE_S) {
+      if (flight > bolt.life) {
         bolt.active = false;
         bolt.group.visible = false;
+        if (bolt.aim) {
+          impactFlash.position.copy(bolt.aim);
+          impactSize = Math.max(2, bolt.aim.length() * 0.06);
+          impactLeft = IMPACT_S;
+        }
         continue;
       }
       // The tail stays at the muzzle until the bolt is full length, then it flies on.
-      const travelled = flight * BOLT_SPEED;
+      const travelled = flight * bolt.speed;
       const length = Math.min(BOLT_LENGTH, travelled);
       point.copy(bolt.from).addScaledVector(bolt.direction, travelled - length / 2);
       bolt.group.position.copy(point);
@@ -574,6 +636,9 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
       bolt.group.scale.set(1, 1, Math.max(0.05, length));
       bolt.group.visible = true;
     }
+    impactLeft = Math.max(0, impactLeft - dt);
+    impactFlash.visible = impactLeft > 0;
+    if (impactFlash.visible) impactFlash.scale.setScalar(impactSize * (0.5 + impactLeft / IMPACT_S));
     flashLeft = Math.max(0, flashLeft - dt);
     muzzleFlash.visible = flashLeft > 0;
     if (muzzleFlash.visible) {
@@ -583,6 +648,8 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
   };
 
   let pass: Pass | null = null;
+  /** Whether aimed bolts leave from the ship (it is in view) or from off screen. */
+  let aimedFromShip = false;
   let inFront = false;
   let elapsed = 0;
   let seen = false;
@@ -662,6 +729,58 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
           ready = true;
         })
         .catch(useBuiltShip);
+    },
+    attack(target) {
+      if (!ready) return false;
+      // From behind the viewer's right shoulder (the page's text and previews
+      // sit on the left), toward a point above and right of the mark, so it
+      // crosses the view at an angle rather than covering it.
+      const side = -1;
+      const position = new THREE.Vector3(9, 4, 16);
+      const aim = onScreenAt(target, 140).add(new THREE.Vector3(26, 14, 0));
+      pass = {
+        position,
+        heading: aim.sub(position).normalize(),
+        speed: 54,
+        // Then banks away to the right, clear of the page.
+        yawRate: turn(side * 0.5, 2.6, 5.5),
+        pitchRate: turn(0.05, 2.6, 4.5),
+      };
+      inFront = true;
+      bursts = [];
+      seenAt = -1;
+      elapsed = 0;
+      seen = false;
+      bank = 0;
+      steer = null;
+      // No coming back: it has done its job.
+      cameBack = true;
+      speedShare = 1;
+      history.length = 0;
+      body.visible = true;
+      flare.visible = true;
+      return true;
+    },
+    fireAt(target, arriveIn, count) {
+      // From the guns if the ship is in view, else from off screen.
+      projected.copy(pass?.position ?? point.set(0, 0, 1)).project(camera);
+      aimedFromShip = Boolean(pass) && projected.z < 1 && Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1 && (pass?.position.z ?? 1) < 0;
+      const depth = Math.max(70, (pass?.position.length() ?? 0) + 40);
+      const mark = onScreenAt(target, depth);
+      for (let index = 0; index < count; index += 1) {
+        const bolt = bolts.find((candidate) => !candidate.active);
+        if (!bolt) return;
+        muzzleSide = -muzzleSide;
+        bolt.side = muzzleSide;
+        bolt.delay = index * BOLT_STAGGER_S;
+        bolt.age = 0;
+        bolt.active = true;
+        bolt.launched = false;
+        // Later bolts land a touch around the first.
+        bolt.aim = mark.clone().add(new THREE.Vector3(rand(-1, 1), rand(-1, 1), 0).multiplyScalar(index ? depth * 0.012 : 0));
+        bolt.arriveAt = arriveIn + bolt.delay * 0.5;
+        bolt.group.visible = false;
+      }
     },
     launch(options) {
       if (pass || !ready) return;
@@ -798,7 +917,7 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
       });
     },
     render() {
-      if (!pass && !boltsInFlight() && flashLeft <= 0) {
+      if (!pass && !boltsInFlight() && flashLeft <= 0 && impactLeft <= 0) {
         // Leave nothing behind after a pass; then stay idle.
         if (drawn) {
           renderer.clear();

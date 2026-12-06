@@ -71,6 +71,15 @@ export interface SkillsSpan {
 /** What the host shares with scenes. */
 export interface SceneContext {
   renderer: THREE.WebGLRenderer;
+  /**
+   * The freighter that flies over every scene (lib/flyby), for a scene that
+   * wants it to strike something. Points are on screen, -1..1. Absent when
+   * the fly-by couldn't start.
+   */
+  flyby?: {
+    attack(target: { x: number; y: number }): boolean;
+    fireAt(target: { x: number; y: number }, arriveIn: number, bolts: number): void;
+  };
 }
 
 /**
