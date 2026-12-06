@@ -132,9 +132,16 @@ const FRAGMENT = `
         sin(s.y * 1.3 - uTime * 7.0 + sin(s.x * 0.7 + uTime * 2.1)),
         cos(s.x * 1.1 + uTime * 5.3 + sin(s.y * 0.9 - uTime * 1.7))
       );
-      // Stronger than the universe's (a whole planet there, one card here), so it reads at this size.
-      color = sampleAt(p + wobble * mask * clamp(radius * 0.035, 2.5, 5.0));
-      color.rgb += vec3(0.04, 0.016, 0.0) * mask * color.a;
+      // Hardest right behind the engines (fresh, dense hot air: mask near 1),
+      // easing to a gentle shimmer as it cools and spreads.
+      float size = clamp(radius / 120.0, 0.5, 1.0);
+      color = sampleAt(p + wobble * (mask * 2.5 + mask * mask * 7.5) * size);
+      // Scorched: an orange glow where it is hottest, white at the very core,
+      // screened over the image so it lights it rather than paints over it.
+      vec3 burn = vec3(1.0, 0.5, 0.14) * pow(mask, 1.6) * 0.55 + vec3(1.0, 0.9, 0.75) * pow(mask, 4.0) * 0.35;
+      // Flickering as the engines do (in time only: a pattern across it read as stripes).
+      burn *= 0.88 + 0.12 * sin(uTime * 23.0) * sin(uTime * 7.3);
+      color.rgb = 1.0 - (1.0 - color.rgb) * (1.0 - clamp(burn, 0.0, 1.0) * color.a);
     } else if (uKind == 2) {
       // Lens: pixels near the ship sample from further out, with an Einstein ring.
       vec2 d = p - uLens.xy;
@@ -494,6 +501,8 @@ export function startShipImageFx(): () => void {
         node("feTurbulence", { type: "fractalNoise", baseFrequency: "0.03 0.11", numOctaves: 2, seed: Math.floor(rand(1, 999)), result: "noise" }),
         node("feOffset", { in: "noise", dx: 0, dy: 0, result: "rising" }),
         node("feDisplacementMap", { in: "SourceGraphic", in2: "rising", scale: 0, xChannelSelector: "R", yChannelSelector: "G" }),
+        // Scorched: an orange glow around the letters while the air is hot.
+        node("feDropShadow", { dx: 0, dy: 0, stdDeviation: 3, "flood-color": "rgb(255, 128, 36)", "flood-opacity": 0 }),
       );
     } else {
       filter.append(
@@ -567,11 +576,16 @@ export function startShipImageFx(): () => void {
     // Hot air where the engines pass, spreading and cooling.
     if (kind === "heat" && close?.engine && now - lastHeatAt > HEAT_SAMPLE * 1000) {
       lastHeatAt = now;
-      heat.unshift({ x: close.engine.x, y: close.engine.y, at: now, radius: Math.min(160, size * 0.22) });
+      heat.unshift({ x: close.engine.x, y: close.engine.y, at: now, radius: Math.min(230, size * 0.34) });
       // And along the exhaust, a little way behind them.
       if (close.tail) {
-        const back = { x: close.engine.x + (close.tail.x - close.engine.x) * 0.35, y: close.engine.y + (close.tail.y - close.engine.y) * 0.35 };
-        heat.unshift({ x: back.x, y: back.y, at: now - 120, radius: Math.min(180, size * 0.26) });
+        const { engine, tail } = close;
+        const along = (share: number) => ({ x: engine.x + (tail.x - engine.x) * share, y: engine.y + (tail.y - engine.y) * share });
+        const back = along(0.35);
+        heat.unshift({ x: back.x, y: back.y, at: now - 120, radius: Math.min(260, size * 0.4) });
+        // The plume further out: wider, already cooling.
+        const far = along(0.75);
+        heat.unshift({ x: far.x, y: far.y, at: now - 300, radius: Math.min(290, size * 0.46) });
       }
     }
     while (heat.length && now - heat[heat.length - 1].at > HEAT_LIFE * 1000) heat.pop();
@@ -692,7 +706,8 @@ export function startShipImageFx(): () => void {
         filter.querySelector("feTurbulence")?.setAttribute("y", String(-60 + rise));
         filter.querySelector("feTurbulence")?.setAttribute("height", String(rect.height + 120));
         filter.querySelector("feOffset")?.setAttribute("dy", String(-rise));
-        displace?.setAttribute("scale", (heatAmount * 6).toFixed(2));
+        displace?.setAttribute("scale", (heatAmount * 3 + heatAmount * heatAmount * 9).toFixed(2));
+        filter.querySelector("feDropShadow")?.setAttribute("flood-opacity", (Math.pow(heatAmount, 1.5) * 0.9).toFixed(3));
       } else if (kind === "lens" && lensAt) {
         const reach = lensAt.r * 5;
         const image = filter.querySelector("feImage");
