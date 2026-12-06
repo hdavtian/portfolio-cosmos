@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { skillsDataFromRelease } from "../lab/skillsData";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { CINEMATIC_PATH, canKeepAlive } from "../../app/cinematic/keepAlive";
@@ -15,6 +15,8 @@ import { BackdropTintContext } from "./lib/backdropTint";
 import { selectHasCredits } from "./lib/credits";
 import { useShowcaseProjects } from "./lib/useShowcaseProjects";
 import { SourceMarkedName } from "../../components/ui/SourceMarkedName";
+import { startShipImageFx } from "./lib/shipImageFx";
+import "../../styles/ship-image-fx.css";
 
 const DEFAULT_TINT = "#6f7787";
 
@@ -266,6 +268,9 @@ export function ShowcaseLayout() {
     () => ({ setTint, setHighlights, setFocusProject, sceneShowing }),
     [setTint, setHighlights, sceneShowing],
   );
+  // The fly-by ship disturbs the images (and feature card text) it passes.
+  const shipFx = sceneEnabled && runScenes;
+  useEffect(() => (shipFx ? startShipImageFx() : undefined), [shipFx]);
 
   return (
     <BackdropTintContext.Provider value={context}>
