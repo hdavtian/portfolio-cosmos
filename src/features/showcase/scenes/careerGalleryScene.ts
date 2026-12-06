@@ -65,8 +65,16 @@ export async function createCareerGalleryScene(
   let elapsed = 0;
   let loadingDone = targetFaces === 0;
 
-  /** An opened project, from finding its tile to the shot. */
+  /** Which project each screenshot belongs to, for a clicked tile. */
+  const projectOfUrl = new Map<string, string>();
+  for (const project of data.projects) {
+    for (const media of project.detailMedia) if (media.image) projectOfUrl.set(media.image, project.id);
+  }
+  const raycaster = new THREE.Raycaster();
+
+  /** An opened project (or a clicked tile), from finding its tile to the shot. */
   let strike: {
+    projectId: string | null;
     urls: Set<string>;
     face: number | null;
     stage: "seek" | "launched" | "called" | "done";
@@ -75,13 +83,15 @@ export async function createCareerGalleryScene(
   let anyRetired = false;
 
   const begin = (projectId: string) => {
+    // Opened because its tile was clicked: that tile is already on its way.
+    if (strike && strike.projectId === projectId && strike.stage !== "done") return;
     const project = data.projects.find((entry) => entry.id === projectId);
     const urls = new Set(project?.detailMedia.map((media) => media.image).filter((url): url is string => Boolean(url)) ?? []);
     if (urls.size === 0) {
       strike = null;
       return;
     }
-    strike = { urls, face: null, stage: "seek", since: elapsed };
+    strike = { projectId, urls, face: null, stage: "seek", since: elapsed };
     strike.face = gallery.findFaceShowing(urls, camera);
     if (strike.face === null) {
       const pick = [...urls][Math.floor(Math.random() * urls.size)];
@@ -156,6 +166,18 @@ export async function createCareerGalleryScene(
     resize(width: number, height: number) {
       camera.aspect = width / Math.max(1, height);
       camera.updateProjectionMatrix();
+    },
+    click(point, shownCamera) {
+      // The tile under the pointer, launched where it is; the freighter follows.
+      raycaster.setFromCamera(new THREE.Vector2(point.x, point.y), shownCamera);
+      const face = gallery.pickFace(raycaster);
+      if (face === null) return null;
+      const url = gallery.getFaceUrl(face);
+      if (!url || !gallery.flashFace(face)) return null;
+      anyRetired = true;
+      const projectId = projectOfUrl.get(url) ?? null;
+      strike = { projectId, urls: new Set([url]), face, stage: "launched", since: elapsed };
+      return { projectId };
     },
     setFocusProject(projectId: string | null) {
       if (projectId) {

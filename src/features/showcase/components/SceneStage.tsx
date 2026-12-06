@@ -5,6 +5,7 @@ import type { ShowcaseProject } from "../lib/useShowcaseProjects";
 import { SCENE_DEFINITIONS } from "../scenes/registry";
 import { PeekTitle } from "./PeekTitle";
 import { createFlyby, type PassKind } from "../lib/flyby";
+import { requestOpenProject } from "../lib/backgroundEvents";
 import { PEEK_TONES, PEEK_TRANSITIONS, runPeekEnding, runPeekTransition, shuffled, type CancelTransition } from "../lib/peekTransitions";
 import { trackEvent } from "../../../lib/analytics";
 import { TourDurationBar } from "../../../components/ui/TourDurationBar";
@@ -54,6 +55,9 @@ const DRAG_MAX_YAW = 1.2;
 const DRAG_MAX_PITCH = 0.6;
 /** After letting go, the view eases back to the scene's own framing. */
 const DRAG_RETURN_DELAY_MS = 3000;
+/** A press that moves less than this, and lets go within this long, is a click on the scene. */
+const CLICK_SLOP_PX = 5;
+const CLICK_MAX_MS = 450;
 
 // Anything a visitor reads or uses keeps the wheel and pointer; the empty
 // space around it belongs to the scene.
@@ -457,7 +461,9 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
 
       // Visitor view control over empty space: wheel zooms, drag looks around.
       const view = { zoom: 1, zoomTarget: 1, yaw: 0, pitch: 0, yawTarget: 0, pitchTarget: 0, releasedAt: 0 };
-      let drag: { id: number; x: number; y: number } | null = null;
+      let drag: { id: number; x: number; y: number; startX: number; startY: number; at: number } | null = null;
+      // The active scene's camera as last drawn (zoom and drag applied), for clicks.
+      const shownCamera = new THREE.PerspectiveCamera();
       const root = document.documentElement;
       const canControl = (target: EventTarget | null) =>
         interactiveRef.current && activeRef.current !== null && isSceneSurface(target);
@@ -474,7 +480,7 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
       const onPointerDown = (event: PointerEvent) => {
         if (event.button !== 0 || event.pointerType === "touch" || !canControl(event.target)) return;
         event.preventDefault();
-        drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        drag = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, at: performance.now() };
         root.classList.add("is-scene-dragging");
       };
       const onDragMove = (event: PointerEvent) => {
@@ -490,6 +496,21 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
       };
       const onPointerUp = (event: PointerEvent) => {
         if (!drag || event.pointerId !== drag.id) return;
+        // Barely moved and quickly let go: a click on the scene, not a drag.
+        const moved = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+        if (moved < CLICK_SLOP_PX && performance.now() - drag.at < CLICK_MAX_MS) {
+          const active = activeRef.current ? scenesRef.current.get(activeRef.current) : null;
+          const rect = host.getBoundingClientRect();
+          const point = {
+            x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+            y: -(((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 - 1),
+          };
+          const result = active?.click?.(point, shownCamera);
+          if (result) {
+            trackEvent("showcase_background_scene_click", { scene: activeRef.current, project: result.projectId });
+            if (result.projectId) requestOpenProject(result.projectId);
+          }
+        }
         drag = null;
         view.releasedAt = performance.now();
         root.classList.remove("is-scene-dragging");
@@ -783,6 +804,7 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
           }
           if (active.render) active.render(renderer);
           else renderer.render(active.scene, camera);
+          shownCamera.copy(camera);
           if (quaternion) {
             camera.fov = fov;
             camera.updateProjectionMatrix();
