@@ -3,7 +3,9 @@
  * titles it passes through get knocked aside). Viewport CSS pixels: `hull` is
  * the convex outline of its hull's box as drawn, `x`/`y` its center, `vx`/`vy`
  * its screen speed in px/s, and `front` whether it is drawn over the page's
- * text. Null between passes.
+ * text. `engine` is where its engines are, `tail` a point one ship length
+ * behind them (the way its exhaust trails); either is null when behind the
+ * viewer. Null between passes.
  */
 export type ShipOnScreen = {
   x: number;
@@ -12,6 +14,8 @@ export type ShipOnScreen = {
   vx: number;
   vy: number;
   front: boolean;
+  engine: { x: number; y: number } | null;
+  tail: { x: number; y: number } | null;
 };
 
 /** The convex hull of points (Andrew's monotone chain), counterclockwise in screen space. */

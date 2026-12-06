@@ -851,6 +851,8 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
               vx: lastShip ? (x - lastShip.x) / dtShip : 0,
               vy: lastShip ? (y - lastShip.y) / dtShip : 0,
               front: flyby?.inFront ?? false,
+              engine: ship.engine ? toPx(ship.engine) : null,
+              tail: ship.tail ? toPx(ship.tail) : null,
             });
             lastShip = { x, y };
           } else if (lastShip) {

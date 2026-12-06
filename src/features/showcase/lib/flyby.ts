@@ -45,7 +45,14 @@ export interface Flyby {
    * projected (-1..1 across, as three.js projects), and its center; null
    * between passes or while it is behind the viewer.
    */
-  readonly onScreen: { x: number; y: number; corners: Array<{ x: number; y: number }> } | null;
+  readonly onScreen: {
+    x: number;
+    y: number;
+    corners: Array<{ x: number; y: number }>;
+    /** The engines, and a point a ship length behind them (null if behind the viewer). */
+    engine: { x: number; y: number } | null;
+    tail: { x: number; y: number } | null;
+  } | null;
   /** Whether a pass is on screen. */
   readonly flying: boolean;
   /**
@@ -745,8 +752,18 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
         corners.push({ x: corner.x, y: corner.y });
       }
       if (corners.length < 3) return null;
+      // The engines, and a point well behind them: the line the exhaust leaves along.
+      const at = pass.position;
+      const exhaust = (back: number) => {
+        corner.set(0, 0, rearZ - back).applyQuaternion(body.quaternion).add(at);
+        if (corner.z >= -camera.near) return null;
+        corner.project(camera);
+        return { x: corner.x, y: corner.y };
+      };
+      const engine = exhaust(0);
+      const tail = exhaust(SHIP_SIZE);
       projected.copy(pass.position).project(camera);
-      return { x: projected.x, y: projected.y, corners };
+      return { x: projected.x, y: projected.y, corners, engine, tail };
     },
     get inFront() {
       return inFront;

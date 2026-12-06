@@ -1,0 +1,25 @@
+/* The fly-by ship disturbing an image (lib/shipImageFx.ts): its distorted
+   copy, laid exactly over it while the effect lasts. */
+.ship-image-fx {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+/* The particles it sheds into images, over the page, under the side panel. */
+.ship-image-fx-particles {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* Holds the text filters; takes no room. */
+.ship-image-fx-filters {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}

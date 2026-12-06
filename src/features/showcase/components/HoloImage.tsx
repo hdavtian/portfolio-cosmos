@@ -107,7 +107,8 @@ export function HoloImage({ src, className = "" }: HoloImageProps) {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true });
+    // Its last frame is kept: the fly-by's image effects read it (lib/shipImageFx.ts).
+    const gl = canvas.getContext("webgl", { premultipliedAlpha: true, alpha: true, preserveDrawingBuffer: true });
     if (!gl) {
       setFallback(true);
       return;
