@@ -40,6 +40,12 @@ export interface Flyby {
    * screen below the viewer, as if it were out of sight.
    */
   fireAt(target: { x: number; y: number }, arriveIn: number, bolts: number): void;
+  /**
+   * The ship's footprint on screen now: the corners of its hull's box,
+   * projected (-1..1 across, as three.js projects), and its center; null
+   * between passes or while it is behind the viewer.
+   */
+  readonly onScreen: { x: number; y: number; corners: Array<{ x: number; y: number }> } | null;
   /** Whether a pass is on screen. */
   readonly flying: boolean;
   /**
@@ -647,6 +653,8 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
     }
   };
 
+  let hullBox: THREE.Box3 | null = null;
+  const corner = new THREE.Vector3();
   let pass: Pass | null = null;
   /** Whether aimed bolts leave from the ship (it is in view) or from off screen. */
   let aimedFromShip = false;
@@ -709,6 +717,36 @@ export function createFlyby(THREE: ThreeModule, canvas: HTMLCanvasElement): Flyb
   return {
     get flying() {
       return pass !== null;
+    },
+    get onScreen() {
+      if (!pass || !ready || pass.position.z >= 0) return null;
+      if (!hullBox) {
+        // The hull's box in the body's own frame, measured once with the body at rest.
+        const position = body.position.clone();
+        const quaternion = body.quaternion.clone();
+        body.position.set(0, 0, 0);
+        body.quaternion.identity();
+        body.updateMatrixWorld(true);
+        hullBox = new THREE.Box3();
+        for (const child of body.children) hullBox.expandByObject(child);
+        body.position.copy(position);
+        body.quaternion.copy(quaternion);
+        body.updateMatrixWorld(true);
+      }
+      body.updateMatrixWorld(true);
+      const corners: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < 8; i += 1) {
+        corner
+          .set(i & 1 ? hullBox.max.x : hullBox.min.x, i & 2 ? hullBox.max.y : hullBox.min.y, i & 4 ? hullBox.max.z : hullBox.min.z)
+          .applyMatrix4(body.matrixWorld);
+        // Corners behind the viewer don't project; the rest still mark where it is.
+        if (corner.z >= -camera.near) continue;
+        corner.project(camera);
+        corners.push({ x: corner.x, y: corner.y });
+      }
+      if (corners.length < 3) return null;
+      projected.copy(pass.position).project(camera);
+      return { x: projected.x, y: projected.y, corners };
     },
     get inFront() {
       return inFront;
