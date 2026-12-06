@@ -14,6 +14,9 @@ import {
 } from "react-router-dom";
 import { HoloImage } from "../components/HoloImage";
 import { FeatureCards } from "../components/FeatureCards";
+import { ListFxPicker } from "../components/ListFxPicker";
+import { useListFx, useListPhysics } from "../lib/listPhysics";
+import "../../../styles/showcase-list-fx.css";
 import { TechConstellation } from "../components/TechConstellation";
 import { useBackdropTint } from "../lib/backdropTint";
 import {
@@ -157,6 +160,9 @@ export function ShowcaseIndexPage() {
       ? watermarkImages[index % watermarkImages.length]
       : null);
   const listRef = useRef<HTMLUListElement>(null);
+  // Trial: list physics, picked from the temporary dev dropdown.
+  const [listFx, setListFx] = useListFx();
+  useListPhysics(listRef, listFx);
   useEffect(() => {
     const list = listRef.current;
     if (restState !== "resting" || !list || watermarkImages.length === 0)
@@ -535,6 +541,7 @@ export function ShowcaseIndexPage() {
         <ul
           ref={listRef}
           className="showcase-list"
+          data-lp={listFx.length ? listFx.join(" ") : undefined}
           onMouseLeave={() => setHoverId(null)}
         >
           {visible.map((project, projectIndex) => {
@@ -674,6 +681,7 @@ export function ShowcaseIndexPage() {
           })}
         </ul>
       </section>
+      <ListFxPicker fx={listFx} onChange={setListFx} />
     </div>
   );
 }
