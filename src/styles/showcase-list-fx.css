@@ -7,11 +7,17 @@
   translate: 0 var(--lp-y, 0px);
 }
 
-/* The preview sits off the cursor and trails it, tilting as it moves. */
+/* Moving rows each stack on their own, so the hovered one is lifted above
+   its neighbors, or the next row would paint over its preview. */
+.showcase-list[data-physics] .showcase-list__item.is-hover {
+  z-index: 5;
+}
+
+/* The preview sits beside the title and sways after the pointer, tilting as it moves. */
 .showcase-list[data-physics] .showcase-list__link[data-follow] .showcase-list__thumb {
   left: 0;
   top: 0;
-  transform: translate(36px, -50%);
+  transform: translateY(-50%);
   translate: var(--lp-fx, 0px) var(--lp-fy, 0px);
   rotate: var(--lp-tilt, 0deg);
 }
