@@ -3,7 +3,8 @@ import { useEffect, type RefObject } from "react";
 /**
  * Physics on the homepage project list, picked from a live trial of eight:
  * - the rows next to the hovered one move aside (two each way, fading off);
- * - the hover preview trails the mouse on a spring and tilts as it moves.
+ * - the hover preview, beside the title, sways after the mouse on a spring
+ *   and tilts as it moves, never covering the name.
  *
  * One animation loop drives CSS custom properties, so rows only move by
  * transforms. It sleeps once settled and wakes on pointer movement. Off
@@ -20,6 +21,9 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 
 /** How far the first and second neighbors move aside, in px. */
 const PUSH = [14, 6];
+/** The preview's gap from the end of the title, and how much of the pointer's movement it follows. */
+const SWAY_GAP = 24;
+const SWAY = 0.18;
 
 export function useListPhysics(listRef: RefObject<HTMLUListElement | null>) {
   useEffect(() => {
@@ -71,8 +75,10 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>) {
 
       if (follow.link && follow.link !== hoverLink) delete follow.link.dataset.follow;
       if (hoverLink && rect && pointer && over) {
-        const tx = pointer.x - rect.left;
-        const ty = pointer.y - rect.top;
+        // Beside the title, never over it: it sways with the pointer, a
+        // fraction of its movement, so the name under the cursor stays readable.
+        const tx = rect.width + SWAY_GAP + (pointer.x - rect.left) * SWAY;
+        const ty = rect.height / 2 + (pointer.y - (rect.top + rect.height / 2)) * SWAY * 2;
         if (follow.link !== hoverLink) {
           // A new row: start under the pointer rather than fly in from the last one.
           follow.link = hoverLink;
@@ -84,7 +90,7 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>) {
         spring(follow.y, ty, 110, 15, dt);
         hoverLink.style.setProperty("--lp-fx", `${follow.x.x.toFixed(1)}px`);
         hoverLink.style.setProperty("--lp-fy", `${follow.y.x.toFixed(1)}px`);
-        hoverLink.style.setProperty("--lp-tilt", `${clamp(follow.x.v * 0.012, -14, 14).toFixed(2)}deg`);
+        hoverLink.style.setProperty("--lp-tilt", `${clamp(follow.x.v * 0.05, -10, 10).toFixed(2)}deg`);
         if (Math.abs(follow.x.v) > 0.5 || Math.abs(follow.y.v) > 0.5 || Math.abs(tx - follow.x.x) > 0.5 || Math.abs(ty - follow.y.x) > 0.5)
           moving = true;
       } else {
