@@ -14,6 +14,8 @@ import {
 } from "react-router-dom";
 import { HoloImage } from "../components/HoloImage";
 import { FeatureCards } from "../components/FeatureCards";
+import { useListPhysics } from "../lib/listPhysics";
+import "../../../styles/showcase-list-fx.css";
 import { TechConstellation } from "../components/TechConstellation";
 import { useBackdropTint } from "../lib/backdropTint";
 import {
@@ -157,6 +159,8 @@ export function ShowcaseIndexPage() {
       ? watermarkImages[index % watermarkImages.length]
       : null);
   const listRef = useRef<HTMLUListElement>(null);
+  // Neighbors move aside on hover; the preview trails the mouse.
+  useListPhysics(listRef);
   useEffect(() => {
     const list = listRef.current;
     if (restState !== "resting" || !list || watermarkImages.length === 0)

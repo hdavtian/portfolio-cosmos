@@ -1,0 +1,17 @@
+/* Physics on the homepage project list (see lib/listPhysics.ts). Only set
+   up where there is a mouse and motion is welcome; the hook marks the list
+   with data-physics when it runs. */
+
+/* Rows next to the hovered one move aside. */
+.showcase-list[data-physics] .showcase-list__item {
+  translate: 0 var(--lp-y, 0px);
+}
+
+/* The preview sits off the cursor and trails it, tilting as it moves. */
+.showcase-list[data-physics] .showcase-list__link[data-follow] .showcase-list__thumb {
+  left: 0;
+  top: 0;
+  transform: translate(36px, -50%);
+  translate: var(--lp-fx, 0px) var(--lp-fy, 0px);
+  rotate: var(--lp-tilt, 0deg);
+}
