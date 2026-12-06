@@ -7,6 +7,12 @@
   translate: 0 var(--lp-y, 0px);
 }
 
+/* Knocked aside by the fly-by ship, and springing back. */
+.showcase-list[data-physics] .showcase-list__link {
+  translate: var(--lp-kx, 0px) var(--lp-ky, 0px);
+  rotate: var(--lp-kr, 0deg);
+}
+
 /* Moving rows each stack on their own, so the hovered one is lifted above
    its neighbors, or the next row would paint over its preview. */
 .showcase-list[data-physics] .showcase-list__item.is-hover {
@@ -20,4 +26,48 @@
   transform: translateY(-50%);
   translate: var(--lp-fx, 0px) var(--lp-fy, 0px);
   rotate: var(--lp-tilt, 0deg);
+}
+
+/* A title broken into loose letters while the fly-by ship knocks them about
+   (lib/listPhysics.ts). Each letter sits exactly where the title drew it. */
+.lp-letters {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.lp-letters span {
+  position: absolute;
+  display: block;
+  white-space: pre;
+  text-align: center;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+/* Temporary, dev only: which knock to try. */
+.knock-mode-picker {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 1000;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid #ffcc2e;
+  background: rgba(10, 10, 14, 0.92);
+  color: #f4f1ec;
+  font: 12px/1.4 var(--showcase-mono, monospace);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.knock-mode-picker select {
+  background: #15161a;
+  color: inherit;
+  border: 1px solid rgba(244, 241, 236, 0.4);
+  font: inherit;
 }

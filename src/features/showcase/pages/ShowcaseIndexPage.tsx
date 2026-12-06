@@ -14,7 +14,8 @@ import {
 } from "react-router-dom";
 import { HoloImage } from "../components/HoloImage";
 import { FeatureCards } from "../components/FeatureCards";
-import { useListPhysics } from "../lib/listPhysics";
+import { readKnockMode, saveKnockMode, useListPhysics, type KnockMode } from "../lib/listPhysics";
+import { KnockModePicker } from "../components/KnockModePicker";
 import { OPEN_PROJECT_EVENT } from "../lib/backgroundEvents";
 import "../../../styles/showcase-list-fx.css";
 import { TechConstellation } from "../components/TechConstellation";
@@ -161,7 +162,10 @@ export function ShowcaseIndexPage() {
       : null);
   const listRef = useRef<HTMLUListElement>(null);
   // Neighbors move aside on hover; the preview trails the mouse.
-  useListPhysics(listRef);
+  // What the fly-by ship knocks about (letters or whole titles); a dev
+  // dropdown switches it while the two are compared.
+  const [knockMode, setKnockMode] = useState<KnockMode>(readKnockMode);
+  useListPhysics(listRef, knockMode);
   useEffect(() => {
     const list = listRef.current;
     if (restState !== "resting" || !list || watermarkImages.length === 0)
@@ -698,6 +702,13 @@ export function ShowcaseIndexPage() {
           })}
         </ul>
       </section>
+      <KnockModePicker
+        mode={knockMode}
+        onChange={(mode) => {
+          saveKnockMode(mode);
+          setKnockMode(mode);
+        }}
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { SCENE_DEFINITIONS } from "../scenes/registry";
 import { PeekTitle } from "./PeekTitle";
 import { createFlyby, type PassKind } from "../lib/flyby";
 import { requestOpenProject } from "../lib/backgroundEvents";
+import { convexHull, setShipOnScreen } from "../lib/flybyShip";
 import { PEEK_TONES, PEEK_TRANSITIONS, runPeekEnding, runPeekTransition, shuffled, type CancelTransition } from "../lib/peekTransitions";
 import { trackEvent } from "../../../lib/analytics";
 import { TourDurationBar } from "../../../components/ui/TourDurationBar";
@@ -428,6 +429,7 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
       }
       // When the next pass is due (loop time), set once a scene is showing.
       let nextFlybyAt = 0;
+      let lastShip: { x: number; y: number } | null = null;
       // Development only: start a pass now, for checking it without waiting.
       if (import.meta.env.DEV) {
         // __showcaseFlyby(true) makes the pass fire its lasers, (false) keeps it
@@ -833,6 +835,28 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
           flyby?.update(Math.min(0.25, frameMs / 1000));
           flyby?.render();
           if (flyby) shipCanvas.classList.toggle("is-front", flyby.inFront);
+          // Where the ship is, for the list's titles to be knocked aside by it.
+          const ship = flyby && !pausedRef.current ? flyby.onScreen : null;
+          if (ship) {
+            const toPx = (point: { x: number; y: number }) => ({
+              x: ((point.x + 1) / 2) * window.innerWidth,
+              y: ((1 - point.y) / 2) * window.innerHeight,
+            });
+            const { x, y } = toPx(ship);
+            const dtShip = Math.max(1 / 240, frameMs / 1000);
+            setShipOnScreen({
+              x,
+              y,
+              hull: convexHull(ship.corners.map(toPx)),
+              vx: lastShip ? (x - lastShip.x) / dtShip : 0,
+              vy: lastShip ? (y - lastShip.y) / dtShip : 0,
+              front: flyby?.inFront ?? false,
+            });
+            lastShip = { x, y };
+          } else if (lastShip) {
+            lastShip = null;
+            setShipOnScreen(null);
+          }
         }
         frame = requestAnimationFrame(render);
       };
