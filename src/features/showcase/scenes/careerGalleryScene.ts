@@ -1,17 +1,37 @@
-import type { SceneData, ScenePointer, ShowcaseScene, ThreeModule } from "./types";
+import type { SceneContext, SceneData, ScenePointer, ShowcaseScene, ThreeModule } from "./types";
 
 /** Tiles showing a screenshot before the scene counts as ready. */
 const READY_FACES = 70;
 /** Show whatever has loaded by then rather than keep visitors waiting. */
 const READY_TIMEOUT_SECONDS = 14;
+/** Called in this long before the shot lands, the freighter is in view to fire it. */
+const ATTACK_LEAD_SECONDS = 2.1;
+/** How fast the view turns to an opened project's tile, and how squarely it must face it before the tile launches. */
+const TURN_RATE = 2.4;
+const FACING = 0.995;
+/** Give up waiting on a tile (a screenshot that won't load) after this long. */
+const SEEK_TIMEOUT_SECONDS = 6;
 
 /**
  * The cinematic site's Career Gallery seen from inside. The CareerGallery class
- * is imported as-is from the Three.js app (not modified); this scene supplies
- * the camera and portfolio images.
+ * is imported from the Three.js app; this scene supplies the camera and
+ * portfolio images.
+ *
+ * Opening a project on the homepage does what clicking a tile does in the
+ * universe: the view turns to a tile showing that project (putting its
+ * screenshot on the tile ahead if none shows it), the screenshot lifts out
+ * toward the viewer and drifts away, and the freighter that flies over the
+ * homepage comes in over the viewer's shoulder and shoots it to glass. The
+ * tile stays blank until the preview closes.
  */
-export async function createCareerGalleryScene(THREE: ThreeModule, data: SceneData): Promise<ShowcaseScene> {
-  const { CareerGallery } = await import("../../../components/cosmos/careerGallery/CareerGallery");
+export async function createCareerGalleryScene(
+  THREE: ThreeModule,
+  data: SceneData,
+  context: SceneContext,
+): Promise<ShowcaseScene> {
+  const [{ CareerGallery, FLASH_DRIFT_SECONDS, LASER_TRAVEL_SECONDS }] = await Promise.all([
+    import("../../../components/cosmos/careerGallery/CareerGallery"),
+  ]);
 
   const items = data.projects.flatMap((project) =>
     project.detailMedia
@@ -30,12 +50,46 @@ export async function createCareerGalleryScene(THREE: ThreeModule, data: SceneDa
   gallery.setInteriorMode(true);
   scene.add(gallery.root);
 
+  // The shot that breaks the drifting screenshot comes from the freighter.
+  const onScreen = new THREE.Vector3();
+  gallery.setShatterAttack((target, arriveIn, bolts) => {
+    onScreen.copy(target).project(camera);
+    context.flyby?.fireAt({ x: onScreen.x, y: onScreen.y }, arriveIn, bolts ?? 3);
+  });
+
   const targetFaces = Math.min(READY_FACES, items.length);
   const look = new THREE.Vector3();
+  const toFace = new THREE.Vector3();
   let yaw = 0;
   let pitch = 0;
   let elapsed = 0;
   let loadingDone = targetFaces === 0;
+
+  /** An opened project, from finding its tile to the shot. */
+  let strike: {
+    urls: Set<string>;
+    face: number | null;
+    stage: "seek" | "launched" | "called" | "done";
+    since: number;
+  } | null = null;
+  let anyRetired = false;
+
+  const begin = (projectId: string) => {
+    const project = data.projects.find((entry) => entry.id === projectId);
+    const urls = new Set(project?.detailMedia.map((media) => media.image).filter((url): url is string => Boolean(url)) ?? []);
+    if (urls.size === 0) {
+      strike = null;
+      return;
+    }
+    strike = { urls, face: null, stage: "seek", since: elapsed };
+    strike.face = gallery.findFaceShowing(urls, camera);
+    if (strike.face === null) {
+      const pick = [...urls][Math.floor(Math.random() * urls.size)];
+      strike.face = gallery.showOnFace(pick, camera);
+    }
+  };
+
+  const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
 
   return {
     scene,
@@ -49,12 +103,51 @@ export async function createCareerGalleryScene(THREE: ThreeModule, data: SceneDa
     },
     update(dt: number, pointer: ScenePointer) {
       elapsed += dt;
-      // A slow look around from the centre, nudged by the pointer.
-      yaw += dt * 0.035;
-      const targetPitch = Math.sin(elapsed * 0.07) * 0.18 - pointer.y * 0.25;
-      pitch += (targetPitch - pitch) * (1 - Math.exp(-2 * dt));
-      const lookYaw = yaw + pointer.x * 0.35;
-      look.set(Math.sin(lookYaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(lookYaw) * Math.cos(pitch));
+      const aiming = strike !== null && strike.face !== null && strike.stage !== "done";
+      if (aiming && strike && strike.face !== null) {
+        // Turn to the tile (the pointer doesn't lean the view meanwhile).
+        gallery.getFaceWorldCentroid(strike.face, toFace).sub(camera.position).normalize();
+        const wantYaw = Math.atan2(toFace.x, -toFace.z);
+        const wantPitch = Math.asin(THREE.MathUtils.clamp(toFace.y, -1, 1));
+        const ease = 1 - Math.exp(-TURN_RATE * dt);
+        yaw += wrap(wantYaw - yaw) * ease;
+        pitch += (wantPitch - pitch) * ease;
+        look.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+        const facing = look.dot(toFace) > FACING;
+
+        if (strike.stage === "seek") {
+          const url = gallery.getFaceUrl(strike.face);
+          if (facing && url && strike.urls.has(url)) {
+            if (gallery.flashFace(strike.face)) {
+              strike.stage = "launched";
+              anyRetired = true;
+            }
+          } else if (elapsed - strike.since > SEEK_TIMEOUT_SECONDS) {
+            strike.stage = "done";
+          }
+        } else if (strike.stage === "launched") {
+          // Call the freighter in so it is in view when the shot is due.
+          const flight = gallery.getFlight(strike.face);
+          const due = FLASH_DRIFT_SECONDS - LASER_TRAVEL_SECONDS - ATTACK_LEAD_SECONDS;
+          if (flight?.phase === "drift" && flight.time >= due) {
+            gallery.getFaceWorldCentroid(strike.face, onScreen).lerp(camera.position, 0.55).project(camera);
+            context.flyby?.attack({ x: onScreen.x, y: onScreen.y });
+            strike.stage = "called";
+          } else if (!flight) {
+            strike.stage = "done";
+          }
+        } else if (strike.stage === "called" && !gallery.getFlight(strike.face)) {
+          // Shattered and gone: back to looking around while the preview is open.
+          strike.stage = "done";
+        }
+      } else {
+        // A slow look around from the centre, nudged by the pointer.
+        yaw += dt * 0.035;
+        const targetPitch = Math.sin(elapsed * 0.07) * 0.18 - pointer.y * 0.25;
+        pitch += (targetPitch - pitch) * (1 - Math.exp(-2 * dt));
+        const lookYaw = yaw + pointer.x * 0.35;
+        look.set(Math.sin(lookYaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(lookYaw) * Math.cos(pitch));
+      }
       camera.position.set(0, 0, 0);
       camera.lookAt(look);
       // Also while preloading: the gallery loads its screenshots from update().
@@ -64,7 +157,20 @@ export async function createCareerGalleryScene(THREE: ThreeModule, data: SceneDa
       camera.aspect = width / Math.max(1, height);
       camera.updateProjectionMatrix();
     },
+    setFocusProject(projectId: string | null) {
+      if (projectId) {
+        begin(projectId);
+        return;
+      }
+      // Closed: the shattered tiles take screenshots again.
+      strike = null;
+      if (anyRetired) {
+        gallery.restoreRetiredFaces();
+        anyRetired = false;
+      }
+    },
     dispose() {
+      gallery.setShatterAttack(null);
       gallery.dispose();
     },
   };

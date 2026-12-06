@@ -862,7 +862,13 @@ export function SceneStage({ projects, techStack, highlights, portfolio, profile
         if (disposed) return;
         setStatuses((current) => ({ ...current, [definition.id]: { phase: "loading", progress: 0 } }));
         try {
-          const scene = await definition.create(THREE, dataRef.current, { renderer });
+          const scene = await definition.create(THREE, dataRef.current, {
+            renderer,
+            flyby: {
+              attack: (target) => flyby?.attack(target) ?? false,
+              fireAt: (target, arriveIn, bolts) => flyby?.fireAt(target, arriveIn, bolts),
+            },
+          });
           if (disposed) {
             scene.dispose();
             return;

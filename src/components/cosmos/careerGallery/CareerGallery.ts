@@ -1319,6 +1319,91 @@ export class CareerGallery {
     }
   }
 
+  /*
+   * For the homepage background (an opened project launches its screenshot).
+   * Additions only: nothing in the universe calls these.
+   */
+
+  /** The screenshot a face shows now, or null if blank. */
+  getFaceUrl(index: number): string | null {
+    return this.faces[index]?.currentUrl ?? null;
+  }
+
+  /**
+   * The face showing one of these screenshots that is most squarely in the
+   * camera's view (or null if none shows one). Launched and shattered faces
+   * don't count.
+   */
+  findFaceShowing(urls: ReadonlySet<string>, camera: THREE.Camera): number | null {
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const toFace = new THREE.Vector3();
+    let best: number | null = null;
+    let bestDot = -Infinity;
+    for (const face of this.faces) {
+      if (!face.currentUrl || !urls.has(face.currentUrl) || face.retired || face.launched) continue;
+      const dot = forward.dot(this.getFaceWorldCentroid(face.index, toFace).sub(camera.position).normalize());
+      if (dot > bestDot) {
+        bestDot = dot;
+        best = face.index;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Puts a screenshot on the free face nearest the middle of the camera's
+   * view, through the tile's usual glitch, and returns the face (or null).
+   * Its getFaceUrl() reads the url once the swap has finished.
+   */
+  showOnFace(url: string, camera: THREE.Camera): number | null {
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const toFace = new THREE.Vector3();
+    let target: FaceState | null = null;
+    let bestDot = -Infinity;
+    for (const face of this.faces) {
+      if (face.retired || face.launched || face.transitioning) continue;
+      const dot = forward.dot(this.getFaceWorldCentroid(face.index, toFace).sub(camera.position).normalize());
+      if (dot > bestDot) {
+        bestDot = dot;
+        target = face;
+      }
+    }
+    if (!target) return null;
+    const face = target;
+    face.nextUrl = url;
+    const ready = this.pool.get(url);
+    if (ready) {
+      ready.users += 1;
+      this.beginTransition(face, url, ready);
+      return face.index;
+    }
+    this.inFlight += 1;
+    loadBitmapTexture(url, TILE_IMAGE_MAX_EDGE)
+      .then(({ texture, bitmap, aspect }) => {
+        this.inFlight -= 1;
+        if (this.disposed || face.nextUrl !== url) {
+          texture.dispose();
+          bitmap.close();
+          return;
+        }
+        const entry: LoadedImage = { texture, bitmap, aspect, users: 1 };
+        this.pool.set(url, entry);
+        this.beginTransition(face, url, entry);
+      })
+      .catch(() => {
+        this.inFlight -= 1;
+        if (face.nextUrl === url) face.nextUrl = null;
+      });
+    return face.index;
+  }
+
+  /** Where the image launched from a face is in its flight, or null if none is flying from it. */
+  getFlight(index: number): { phase: "loading" | "reveal" | "drift" | "shatter"; time: number } | null {
+    const flight = this.flights.find((candidate) => candidate.index === index && candidate.phase !== "idle");
+    if (!flight || flight.phase === "idle") return null;
+    return { phase: flight.phase, time: flight.time };
+  }
+
   /** Something that shoots the drifting image just before it shatters (or null). */
   setShatterAttack(
     handler: ShatterAttack | null,
@@ -1815,7 +1900,7 @@ export class CareerGallery {
 }
 
 /** Outside flash: seconds the revealed image drifts away before shattering. */
-const FLASH_DRIFT_SECONDS = 5;
+export const FLASH_DRIFT_SECONDS = 5;
 /** How far it drifts, as a share of its distance from the camera. */
 const FLASH_DRIFT_DISTANCE = 0.2;
 /** Outside flash: seconds the image takes to fly out of its tile. */
@@ -1826,7 +1911,7 @@ const FLIGHT_POOL_SIZE = 8;
 const FLIGHT_MIN_BOLTS = 2;
 const FLIGHT_MAX_BOLTS = 4;
 /** Seconds the shots fly before hitting (they're fired this long before the shatter). */
-const LASER_TRAVEL_SECONDS = 0.45;
+export const LASER_TRAVEL_SECONDS = 0.45;
 /** Seconds the shards fly apart and fade. */
 const SHATTER_SECONDS = 2.4;
 /** Shard grid: two jittered triangles per cell (140 shards). */
