@@ -14,8 +14,7 @@ import {
 } from "react-router-dom";
 import { HoloImage } from "../components/HoloImage";
 import { FeatureCards } from "../components/FeatureCards";
-import { readKnockMode, saveKnockMode, useListPhysics, type KnockMode } from "../lib/listPhysics";
-import { KnockModePicker } from "../components/KnockModePicker";
+import { useListPhysics } from "../lib/listPhysics";
 import { OPEN_PROJECT_EVENT } from "../lib/backgroundEvents";
 import "../../../styles/showcase-list-fx.css";
 import { TechConstellation } from "../components/TechConstellation";
@@ -162,10 +161,7 @@ export function ShowcaseIndexPage() {
       : null);
   const listRef = useRef<HTMLUListElement>(null);
   // Neighbors move aside on hover; the preview trails the mouse.
-  // What the fly-by ship knocks about (letters or whole titles); a dev
-  // dropdown switches it while the two are compared.
-  const [knockMode, setKnockMode] = useState<KnockMode>(readKnockMode);
-  useListPhysics(listRef, knockMode);
+  useListPhysics(listRef);
   useEffect(() => {
     const list = listRef.current;
     if (restState !== "resting" || !list || watermarkImages.length === 0)
@@ -245,32 +241,21 @@ export function ShowcaseIndexPage() {
     clearIndexReturnState();
   }, [returning, projects.length]);
 
-  // Size the open project to its title's longest line. A wrapped title's box
-  // spans the whole column, so measure the rendered lines instead.
+  // Size the open project to its title as drawn: one line, cut short with an
+  // ellipsis past 22 characters. (Measuring the title's text would count the
+  // hidden part of a long name and stretch the card across the column.)
   useLayoutEffect(() => {
     const id = openId ?? closingId;
     const item = id ? itemRefs.current.get(id) : undefined;
     const title = item?.querySelector<HTMLElement>(".showcase-list__title");
     if (!item || !title) return;
     const measure = () => {
-      // Measure the title as it wraps across the full column, not the card.
+      // Measured with the full column to grow into, not the card's last width.
       item.style.removeProperty("--title-width");
       item.style.width = "100%";
-      const range = document.createRange();
-      range.selectNodeContents(title);
-      let widest = 0;
-      for (const rect of range.getClientRects())
-        widest = Math.max(
-          widest,
-          rect.right - title.getBoundingClientRect().left,
-        );
-      // Plus the italic overhang padding and a pixel of slack so it never rewraps.
-      const overhang = parseFloat(getComputedStyle(title).paddingRight) || 0;
-      if (widest > 0)
-        item.style.setProperty(
-          "--title-width",
-          `${Math.ceil(widest + overhang) + 2}px`,
-        );
+      // Its box already holds the italic overhang padding; a pixel of slack so it never cuts a letter.
+      const width = title.getBoundingClientRect().width;
+      if (width > 0) item.style.setProperty("--title-width", `${Math.ceil(width) + 2}px`);
       item.style.removeProperty("width");
     };
     measure();
@@ -702,13 +687,6 @@ export function ShowcaseIndexPage() {
           })}
         </ul>
       </section>
-      <KnockModePicker
-        mode={knockMode}
-        onChange={(mode) => {
-          saveKnockMode(mode);
-          setKnockMode(mode);
-        }}
-      />
     </div>
   );
 }

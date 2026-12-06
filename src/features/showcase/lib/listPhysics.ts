@@ -6,10 +6,10 @@ import { getShipOnScreen, onShipOnScreen, type ShipOnScreen } from "./flybyShip"
  * - the rows next to the hovered one move aside (two each way, fading off);
  * - the hover preview, beside the title, sways after the mouse on a spring
  *   and tilts as it moves, never covering the name;
- * - when the fly-by ship passes over the list, the titles it actually touches
- *   (its hull's outline on screen against each title's text box) are
+ * - when the fly-by ship passes over the list, the letters it actually
+ *   touches (its hull's outline on screen against each letter's box) are
  *   shoved out of its way, carried a little with it and spun by where they
- *   were struck, then spring back into place with a wobble.
+ *   were struck, each its own way, then spring back into place with a wobble.
  *
  * One animation loop drives CSS custom properties, so rows only move by
  * transforms. It sleeps once settled and wakes on pointer movement. Off
@@ -50,29 +50,8 @@ const TURN_C = 4.4;
 /** A ship this much wider or taller than the screen is passing the viewer, not the page: it knocks nothing yet. */
 const TOO_CLOSE = 1.1;
 
-/** What can be knocked: whole titles, single letters, or nothing. */
-export type KnockMode = "letters" | "rows" | "off";
-export const KNOCK_MODES: KnockMode[] = ["letters", "rows", "off"];
-const KNOCK_STORAGE_KEY = "showcase-knock-mode";
-export const readKnockMode = (): KnockMode => {
-  try {
-    const saved = window.localStorage.getItem(KNOCK_STORAGE_KEY) as KnockMode | null;
-    return saved && KNOCK_MODES.includes(saved) ? saved : "letters";
-  } catch {
-    return "letters";
-  }
-};
-export const saveKnockMode = (mode: KnockMode) => {
-  try {
-    window.localStorage.setItem(KNOCK_STORAGE_KEY, mode);
-  } catch {
-    // Private mode: the choice lasts for the visit.
-  }
-};
-
 type Limits = { maxSpeed: number; maxOffset: number; maxTurn: number };
-/** A title is heavy: it moves and turns a little. A letter is light: it flies and can spin right round. */
-const ROW_LIMITS: Limits = { maxSpeed: 1400, maxOffset: 160, maxTurn: 24 };
+/** A letter is light: it flies and can spin right round. */
 const LETTER_LIMITS: Limits = { maxSpeed: 1900, maxOffset: 280, maxTurn: 220 };
 
 type Point = { x: number; y: number };
@@ -293,7 +272,7 @@ const mendLetters = (letters: Letters) => {
   letters.title.style.removeProperty("visibility");
 };
 
-export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knockMode: KnockMode = "letters") {
+export function useListPhysics(listRef: RefObject<HTMLUListElement | null>) {
   useEffect(() => {
     const list = listRef.current;
     if (!list) return;
@@ -302,15 +281,6 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knoc
     list.dataset.physics = "";
 
     const pushes = new WeakMap<HTMLElement, Spring & { written: string }>();
-    const knocks = new WeakMap<HTMLElement, Body & { written: string }>();
-    const knockOf = (li: HTMLElement) => {
-      let knock = knocks.get(li);
-      if (!knock) {
-        knock = { ...newBody(), written: "" };
-        knocks.set(li, knock);
-      }
-      return knock;
-    };
     const broken = new Map<HTMLElement, Letters>();
     const follow = { x: { x: 0, v: 0 } as Spring, y: { x: 0, v: 0 } as Spring, link: null as HTMLElement | null };
     let pointer: { x: number; y: number } | null = null;
@@ -333,7 +303,7 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knoc
 
       // The ship, if it is over the text: each title's box as drawn now.
       const ship = getShipOnScreen();
-      let striking = knockMode !== "off" && ship && ship.front && ship.hull.length >= 3 ? ship : null;
+      let striking = ship && ship.front && ship.hull.length >= 3 ? ship : null;
       let shipBox: { left: number; right: number; top: number; bottom: number } | null = null;
       if (striking) {
         shipBox = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
@@ -351,10 +321,6 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knoc
           shipBox = null;
         }
       }
-      const titleBoxes = shipBox && knockMode === "rows"
-        ? items.map((li) => (li.classList.contains("is-open") ? null : li.querySelector(".showcase-list__title")?.getBoundingClientRect() ?? null))
-        : null;
-
       let moving = Boolean(striking);
 
       items.forEach((li, index) => {
@@ -373,24 +339,11 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knoc
           push.written = out;
           li.style.setProperty("--lp-y", out);
         }
-
-        const knock = knockOf(li);
-        const box = titleBoxes?.[index];
-        if (striking && shipBox && box && overlaps(box, shipBox)) strike(knock, box, striking, ROW_LIMITS);
-        if (!settle(knock, dt, ROW_LIMITS)) moving = true;
-        const knocked = `${knock.x.x.toFixed(1)}|${knock.y.x.toFixed(1)}|${knock.turn.x.toFixed(2)}`;
-        if (knocked !== knock.written) {
-          knock.written = knocked;
-          const link = li.querySelector<HTMLElement>(".showcase-list__link");
-          link?.style.setProperty("--lp-kx", `${knock.x.x.toFixed(1)}px`);
-          link?.style.setProperty("--lp-ky", `${knock.y.x.toFixed(1)}px`);
-          link?.style.setProperty("--lp-kr", `${knock.turn.x.toFixed(2)}deg`);
-        }
       });
 
       // Letters: break a title up as the ship reaches it, knock its letters
       // one by one, and mend it once they are all home.
-      if (knockMode === "letters") {
+      {
         if (striking && shipBox) {
           for (const li of items) {
             if (broken.has(li) || li.classList.contains("is-open")) continue;
@@ -487,11 +440,8 @@ export function useListPhysics(listRef: RefObject<HTMLUListElement | null>, knoc
       for (const li of Array.from(list.children) as HTMLElement[]) {
         li.style.removeProperty("--lp-y");
         const link = li.querySelector<HTMLElement>(".showcase-list__link");
-        if (link) {
-          delete link.dataset.follow;
-          ["--lp-kx", "--lp-ky", "--lp-kr"].forEach((property) => link.style.removeProperty(property));
-        }
+        if (link) delete link.dataset.follow;
       }
     };
-  }, [listRef, knockMode]);
+  }, [listRef]);
 }
