@@ -15,6 +15,7 @@ import {
 import { HoloImage } from "../components/HoloImage";
 import { FeatureCards } from "../components/FeatureCards";
 import { useListPhysics } from "../lib/listPhysics";
+import { OPEN_PROJECT_EVENT } from "../lib/backgroundEvents";
 import "../../../styles/showcase-list-fx.css";
 import { TechConstellation } from "../components/TechConstellation";
 import { useBackdropTint } from "../lib/backdropTint";
@@ -349,7 +350,7 @@ export function ShowcaseIndexPage() {
   const trackPreviewToggle = (
     project: ShowcaseProject,
     action: "open" | "close",
-    via: "title" | "close_button",
+    via: "title" | "close_button" | "background",
   ) =>
     trackEvent("showcase_project_preview_toggle", {
       portfolio_id: project.id,
@@ -358,6 +359,25 @@ export function ShowcaseIndexPage() {
       action,
       via,
     });
+
+  // A Career Gallery tile clicked in the background opens its project here,
+  // if the project is in the list as filtered (the effect below scrolls to it).
+  const openFromBackground = useRef<(id: string) => void>(() => {});
+  useEffect(() => {
+    openFromBackground.current = (id: string) => {
+      const project = visible.find((entry) => entry.id === id);
+      if (!project || openId === id) return;
+      setRestoredOpenId(null);
+      if (openId) beginClosing(openId);
+      trackPreviewToggle(project, "open", "background");
+      updateParams({ open: id });
+    };
+  });
+  useEffect(() => {
+    const onOpen = (event: Event) => openFromBackground.current((event as CustomEvent<string>).detail);
+    window.addEventListener(OPEN_PROJECT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PROJECT_EVENT, onOpen);
+  }, []);
 
   const openProject = (project: ShowcaseProject) => {
     trackEvent("showcase_project_view_click", {

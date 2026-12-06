@@ -103,6 +103,12 @@ export interface ShowcaseScene {
   /** Project open on the page (scenes may bring it into view). */
   setFocusProject?(projectId: string | null): void;
   /**
+   * A click on the scene (not a drag), at a point on screen (-1..1), seen
+   * through `camera` as it was drawn (with the visitor's zoom and drag). A
+   * scene that reacts returns the project the clicked thing belongs to, if any.
+   */
+  click?(point: { x: number; y: number }, camera: THREE.PerspectiveCamera): { projectId: string | null } | null;
+  /**
    * The quick peek has started (true) or ended (false). A scene whose opening
    * is slow can show its most engaging part instead while the peek is on.
    */
