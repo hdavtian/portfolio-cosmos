@@ -26,10 +26,28 @@ const FLY_SECONDS = 2.5;
 const FRAME_FILL = 1.3;
 /** The focus mask is drawn at this fraction of the frame, which feathers its edge. */
 const FOCUS_MASK_SCALE = 0.5;
+/**
+ * An opened project: the tour stops, the camera frames every skill the
+ * project used, wherever in the lattice they sit, and a gold thread runs
+ * through them, since they rarely share a parent. Closing it resumes the tour.
+ */
+const PROJECT_FILL = 0.82;
+const PROJECT = -2;
+const THREAD_COLOR = 0xffcc2e;
+const THREAD_RADIUS = 0.3;
+/** Seconds before the thread starts drawing (the camera is on its way), and how long it takes. */
+const THREAD_DELAY = 0.9;
+const THREAD_DRAW = 1.6;
+const THREAD_SPARKS = 28;
+/** With a project open, the picture moves right by this share of the screen, clear of the preview on the left (wide screens). */
+const PROJECT_SHIFT = 0.2;
 interface LatticeNode {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   halo: THREE.Sprite;
   label: THREE.Sprite | null;
+  /** The label's own size and height, before an opened project enlarges it. */
+  labelScale: THREE.Vector3;
+  labelY: number;
   key: string;
   depth: number;
   phase: number;
@@ -227,6 +245,8 @@ export async function createSkillsLatticeScene(
       mesh,
       halo,
       label,
+      labelScale: label.scale.clone(),
+      labelY: label.position.y,
       key: normalize(name),
       depth,
       phase,
@@ -397,14 +417,14 @@ export async function createSkillsLatticeScene(
 
   const up = new THREE.Vector3(0, 1, 0);
   /** Where the camera sits for a stop: outside the branch, three-quarters on, far enough to frame it. */
-  const viewFor = (sphere: THREE.Sphere) => {
+  const viewFor = (sphere: THREE.Sphere, fill = FRAME_FILL) => {
     const outward = sphere.center.lengthSq() > 1e-6 ? sphere.center.clone().normalize() : new THREE.Vector3(0, 0, 1);
     const direction = outward.applyAxisAngle(up, 0.45);
     direction.y += 0.28;
     direction.normalize();
     const halfVertical = THREE.MathUtils.degToRad(camera.fov) / 2;
     const halfHorizontal = Math.atan(Math.tan(halfVertical) * camera.aspect);
-    const distance = sphere.radius / (Math.sin(Math.min(halfVertical, halfHorizontal)) * FRAME_FILL);
+    const distance = sphere.radius / (Math.sin(Math.min(halfVertical, halfHorizontal)) * fill);
     return sphere.center.clone().addScaledVector(direction, distance);
   };
 
@@ -413,17 +433,22 @@ export async function createSkillsLatticeScene(
   const view = { position: new THREE.Vector3(), target: new THREE.Vector3(), radius: 1 };
   let legTime = 0;
   let flying = false;
-  const beginLeg = (first: boolean) => {
-    stopIndex = nextStop();
-    const sphere = stops[stopIndex];
-    from.position.copy(first ? viewFor(sphere) : view.position);
+  // What is being framed, and how full: a skill's branch, or an opened project.
+  let framed: { sphere: THREE.Sphere; fill: number } | null = null;
+  const flyTo = (sphere: THREE.Sphere, fill: number, first: boolean) => {
+    framed = { sphere, fill };
+    from.position.copy(first ? viewFor(sphere, fill) : view.position);
     from.target.copy(first ? sphere.center : view.target);
     from.radius = first ? sphere.radius : view.radius;
-    to.position.copy(viewFor(sphere));
+    to.position.copy(viewFor(sphere, fill));
     to.target.copy(sphere.center);
     to.radius = sphere.radius;
     legTime = 0;
     flying = !first;
+  };
+  const beginLeg = (first: boolean) => {
+    stopIndex = nextStop();
+    flyTo(stops[stopIndex], FRAME_FILL, first);
   };
   if (traveling) beginLeg(true);
 
@@ -464,13 +489,15 @@ export async function createSkillsLatticeScene(
     root.add(twin);
     return twin;
   });
-  // Switches the mask twins over to the branch now in focus (-1: none).
+  // Switches the mask twins over to the branch now in focus (-1: none;
+  // PROJECT: the opened project's skills and its thread).
   let maskedCore = -1;
   const maskBranch = (coreIndex: number) => {
     if (coreIndex === maskedCore) return;
     maskedCore = coreIndex;
+    if (thread) thread.twin.visible = coreIndex === PROJECT;
     nodes.forEach((node) => {
-      const on = node.coreIndex === coreIndex;
+      const on = coreIndex === PROJECT ? (project?.keys.has(node.key) ?? false) : node.coreIndex === coreIndex;
       node.maskTwins.forEach((twin) => {
         twin.visible = on;
       });
@@ -478,6 +505,105 @@ export async function createSkillsLatticeScene(
     linkTwins.forEach((twin, index) => {
       twin.visible = index === coreIndex;
     });
+  };
+
+  // --- An opened project ---------------------------------------------------
+  let project: { keys: Set<string>; sphere: THREE.Sphere } | null = null;
+  let projectKey = "";
+  let projectDim = 0;
+  type Thread = {
+    path: THREE.CurvePath<THREE.Vector3>;
+    mesh: THREE.Mesh<THREE.TubeGeometry, THREE.MeshBasicMaterial>;
+    twin: THREE.Mesh;
+    sparks: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+    total: number;
+    age: number;
+    leaving: boolean;
+  };
+  let thread: Thread | null = null;
+  const leaving: Thread[] = [];
+
+  const disposeThread = (old: Thread) => {
+    root.remove(old.mesh, old.twin, old.sparks);
+    old.mesh.geometry.dispose();
+    old.mesh.material.dispose();
+    old.sparks.geometry.dispose();
+    old.sparks.material.dispose();
+  };
+
+  /** A thread through the points, nearest first, each hop arcing outward round the lattice rather than through it. */
+  const buildThread = (points: THREE.Vector3[]): Thread | null => {
+    if (points.length < 2) return null;
+    const centroid = points.reduce((sum, point) => sum.add(point), new THREE.Vector3()).divideScalar(points.length);
+    const remaining = [...points];
+    remaining.sort((a, b) => b.distanceToSquared(centroid) - a.distanceToSquared(centroid));
+    const ordered = [remaining.shift()!];
+    while (remaining.length) {
+      const last = ordered[ordered.length - 1];
+      let best = 0;
+      remaining.forEach((point, index) => {
+        if (point.distanceToSquared(last) < remaining[best].distanceToSquared(last)) best = index;
+      });
+      ordered.push(remaining.splice(best, 1)[0]);
+    }
+    const path = new THREE.CurvePath<THREE.Vector3>();
+    for (let i = 0; i < ordered.length - 1; i += 1) {
+      const a = ordered[i];
+      const b = ordered[i + 1];
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      const outward = mid.lengthSq() > 1e-6 ? mid.clone().normalize() : up.clone();
+      path.add(new THREE.QuadraticBezierCurve3(a, mid.addScaledVector(outward, a.distanceTo(b) * 0.28), b));
+    }
+    const geometry = new THREE.TubeGeometry(path, Math.max(48, (ordered.length - 1) * 36), THREAD_RADIUS, 6, false);
+    const material = new THREE.MeshBasicMaterial({
+      color: THREAD_COLOR,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    const twin = maskOnly(new THREE.Mesh(geometry, maskWhite));
+    const total = geometry.index?.count ?? 0;
+    geometry.setDrawRange(0, 0);
+    const sparkGeometry = new THREE.BufferGeometry();
+    sparkGeometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(THREAD_SPARKS * 3), 3));
+    const sparks = new THREE.Points(
+      sparkGeometry,
+      new THREE.PointsMaterial({
+        color: 0xfff1c2,
+        size: 1.3,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    sparks.frustumCulled = false;
+    root.add(mesh, twin, sparks);
+    return { path, mesh, twin, sparks, total, age: 0, leaving: false };
+  };
+
+  const updateThread = (item: Thread, dt: number) => {
+    item.age += dt;
+    const drawn = THREE.MathUtils.clamp((item.age - THREAD_DELAY) / THREAD_DRAW, 0, 1);
+    if (!item.leaving) {
+      // Draw in whole rings of the tube (6 sides, 2 triangles each).
+      item.mesh.geometry.setDrawRange(0, Math.floor((item.total * easeInOut(drawn)) / 36) * 36);
+      item.sparks.material.opacity = drawn >= 1 ? Math.min(0.9, item.sparks.material.opacity + dt * 2) : 0;
+    } else {
+      item.mesh.material.opacity = Math.max(0, item.mesh.material.opacity - dt * 2.4);
+      item.sparks.material.opacity = Math.max(0, item.sparks.material.opacity - dt * 2.4);
+    }
+    // Sparks run along the thread, like the packets on the lattice's links.
+    if (item.sparks.material.opacity > 0) {
+      const positions = item.sparks.geometry.getAttribute("position") as THREE.BufferAttribute;
+      for (let i = 0; i < THREAD_SPARKS; i += 1) {
+        item.path.getPointAt((time * 0.09 + i / THREAD_SPARKS) % 1, scratch);
+        positions.setXYZ(i, scratch.x, scratch.y, scratch.z);
+      }
+      positions.needsUpdate = true;
+    }
   };
 
   const { renderer } = context;
@@ -512,7 +638,7 @@ export async function createSkillsLatticeScene(
           // Focus lets go on the way and takes hold again on arrival.
           const want = 1 - Math.sin(Math.PI * t) * 0.85;
           focusStrength += (want - focusStrength) * (1 - Math.exp(-10 * dt));
-          focusedCore = t < 0.5 ? -1 : stopIndex;
+          focusedCore = t < 0.5 ? -1 : project ? PROJECT : stopIndex;
           if (t >= 1) {
             flying = false;
             legTime = 0;
@@ -522,8 +648,9 @@ export async function createSkillsLatticeScene(
           view.target.copy(to.target);
           view.radius = to.radius;
           focusStrength += (1 - focusStrength) * (1 - Math.exp(-4 * dt));
-          focusedCore = stopIndex;
-          if (legTime >= HOLD_SECONDS) beginLeg(false);
+          focusedCore = project ? PROJECT : stopIndex;
+          // An opened project holds the camera until it is closed.
+          if (!project && legTime >= HOLD_SECONDS) beginLeg(false);
         }
 
         // A slow sway round the skill, and the pointer leans the view.
@@ -552,6 +679,24 @@ export async function createSkillsLatticeScene(
       }
       shell.rotation.y += dt * 0.01;
 
+      // The rest of the lattice steps back while a project's thread is up.
+      projectDim += ((project ? 1 : 0) - projectDim) * (1 - Math.exp(-3 * dt));
+      // Film offset is in the film's millimeters; 35mm across is the whole width.
+      const shift = camera.aspect > 1.2 ? -PROJECT_SHIFT * camera.getFilmWidth() * projectDim : 0;
+      if (Math.abs(shift - camera.filmOffset) > 1e-4) {
+        camera.filmOffset = shift;
+        camera.updateProjectionMatrix();
+      }
+      // The project's skill names grow with the camera's distance, so they read from the wide view.
+      const labelGrow = THREE.MathUtils.clamp(camera.position.distanceTo(view.target) / 42, 1, 6);
+      lines.material.opacity = 0.36 * (1 - 0.6 * projectDim);
+      flow.material.opacity = 0.85 * (1 - 0.6 * projectDim);
+      if (thread) updateThread(thread, dt);
+      for (let i = leaving.length - 1; i >= 0; i -= 1) {
+        updateThread(leaving[i], dt);
+        if (leaving[i].mesh.material.opacity <= 0) disposeThread(leaving.splice(i, 1)[0]);
+      }
+
       const highlighting = lit.size > 0;
       nodes.forEach((node) => {
         const isLit = lit.has(node.key);
@@ -567,6 +712,9 @@ export async function createSkillsLatticeScene(
         node.halo.material.color.copy(isLit ? litColor : node.depth === 1 ? coreColor : nodeColor);
         node.halo.scale.setScalar((node.depth === 1 ? CORE_RADIUS : NODE_RADIUS) * (isLit ? 7 : 4.6));
         if (node.label) {
+          const grow = isLit ? 1 + (labelGrow - 1) * projectDim : 1;
+          node.label.scale.copy(node.labelScale).multiplyScalar(grow);
+          node.label.position.y = node.labelY + (node.labelScale.y * (grow - 1)) / 2;
           // Children keep a quiet label of their own, so the tree can be read
           // without hovering; it steps back while a project is highlighted.
           // The branch in focus reads clearly.
@@ -596,13 +744,46 @@ export async function createSkillsLatticeScene(
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(width, height);
       // The framing depends on the aspect: re-frame the stop being held.
-      if (traveling && !flying && stopIndex >= 0) to.position.copy(viewFor(stops[stopIndex]));
+      if (traveling && !flying && framed) to.position.copy(viewFor(framed.sphere, framed.fill));
     },
     setHighlights(technologies: string[]) {
       lit = new Set(technologies.map(normalize));
       litPaths = new Set(nodes.filter((node) => lit.has(node.key)).flatMap((node) => node.pathKeys));
+
+      // The skills this project used, once each, wherever they sit.
+      const seen = new Set<string>();
+      const matched = nodes.filter((node) => lit.has(node.key) && !seen.has(node.key) && seen.add(node.key));
+      const key = [...seen].sort().join("|");
+      if (import.meta.env.DEV && technologies.length) {
+        const missing = technologies.filter((tech) => !seen.has(normalize(tech)));
+        console.debug("[lattice] project skills", `${seen.size}/${technologies.length} found`, missing.length ? `not in the lattice: ${missing.join(", ")}` : "");
+      }
+      if (key === projectKey) return;
+      projectKey = key;
+      if (thread) {
+        thread.leaving = true;
+        thread.twin.visible = false;
+        leaving.push(thread);
+        thread = null;
+      }
+      maskedCore = Number.NaN; // re-mask on the next frame
+      if (matched.length === 0) {
+        if (project) {
+          project = null;
+          if (traveling) beginLeg(false);
+        }
+        return;
+      }
+      const points = matched.flatMap((node) => [node.mesh.position.clone(), ...(node.label ? [node.label.position.clone()] : [])]);
+      const sphere = new THREE.Sphere().setFromPoints(points);
+      sphere.radius = Math.max(sphere.radius, CORE_RADIUS * 3) + 4;
+      project = { keys: seen, sphere };
+      thread = buildThread(matched.map((node) => node.mesh.position.clone()));
+      if (traveling) flyTo(sphere, PROJECT_FILL, view.position.lengthSq() === 0);
     },
     dispose() {
+      if (thread) disposeThread(thread);
+      leaving.forEach(disposeThread);
       disposables.forEach((item) => item.dispose());
     },
   };
