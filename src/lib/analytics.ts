@@ -378,10 +378,26 @@ export function initAnalytics(): void {
  * adding GA meant changing this function rather than the 25 places that raise
  * an event. The two are independent: whichever is configured receives it.
  */
+/**
+ * Properties every later event carries, PostHog's automatic page views
+ * included: HD-26 tags each visit with the homepage it was shown, so the two
+ * can be compared. Kept here as well as registered, so events raised before
+ * analytics starts, and the dev log, carry them too.
+ */
+let visitProperties: Record<string, unknown> = {};
+
+export function setVisitProperties(properties: Record<string, unknown>): void {
+  visitProperties = { ...visitProperties, ...properties };
+  if (import.meta.env.DEV) console.debug("[analytics] visit", JSON.stringify(visitProperties));
+  if (initialized) posthog.register(properties);
+  if (gaLoaded) gtag("set", properties);
+}
+
 export function trackEvent(
   name: string,
-  properties?: Record<string, unknown>,
+  rawProperties?: Record<string, unknown>,
 ): void {
+  const properties = { ...visitProperties, ...rawProperties };
   // Nothing reports off the production host, so in dev each event is logged
   // instead, to check a new one fires with the right properties.
   if (import.meta.env.DEV) console.debug("[analytics]", name, JSON.stringify(properties ?? {}));

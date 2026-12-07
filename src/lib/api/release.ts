@@ -28,6 +28,8 @@ export interface Release {
   cosmosIntroduction: ContentBundle["singletons"]["cosmosIntroduction"];
   /** The resume's skills lines order; absent in releases from before it. */
   resumeSkills: ContentBundle["singletons"]["resumeSkills"];
+  /** HD-26: which homepage visitors see; absent in releases from before it. */
+  homepage: ContentBundle["singletons"]["homepage"];
   collections: ContentBundle["collections"];
   media: Record<string, ReleaseMedia>;
 }
@@ -57,6 +59,7 @@ export const toRelease = (response: ReleaseResponse): Release => {
     profile: singletons.profile,
     cosmosIntroduction: singletons.cosmosIntroduction,
     resumeSkills: singletons.resumeSkills ?? { headingOrder: [], closingLines: [] },
+    homepage: singletons.homepage ?? { mode: "off" },
     collections: ordered,
     media: response.media,
   };

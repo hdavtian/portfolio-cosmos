@@ -64,6 +64,7 @@ const SINGLETON_NAMES: Record<string, string> = {
   profile: "profile",
   cosmosIntroduction: "cosmos introduction",
   resumeSkills: "resume skills order",
+  homepage: "homepage test",
 };
 
 const FIELD_NAMES: Record<string, string> = {

@@ -15,6 +15,7 @@ import { ExperienceDetailPage } from "../pages/ExperienceDetailPage";
 import { ExperiencesPage } from "../pages/ExperiencesPage";
 import { LoginPage } from "../pages/LoginPage";
 import { ProfilePage } from "../pages/ProfilePage";
+import { HomepagePage } from "../pages/HomepagePage";
 import { ResumeSkillsPage } from "../pages/ResumeSkillsPage";
 import { ReleasesPage } from "../pages/ReleasesPage";
 import { MediaDetailPage } from "../pages/MediaDetailPage";
@@ -67,6 +68,8 @@ export function AdminApp() {
             <Route path="experiences/:slug" element={<ExperienceDetailPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="resumeSkills" element={<ResumeSkillsPage />} />
+            {/* HD-26 */}
+            <Route path="homepage" element={<HomepagePage />} />
             <Route path="releases" element={<ReleasesPage />} />
             <Route path="media" element={<MediaPage />} />
             <Route path="media/:id" element={<MediaDetailPage />} />
