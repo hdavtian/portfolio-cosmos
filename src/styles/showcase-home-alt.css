@@ -5,7 +5,8 @@
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
-  align-items: center;
+  /* The picture and the text panel are the same height, side by side. */
+  align-items: stretch;
   gap: clamp(20px, 3vw, 56px);
   max-width: 1480px;
   width: 100%;
@@ -36,10 +37,10 @@
   object-fit: cover;
 }
 
-/* The canvas covers the still once the loop has its images. */
+/* The canvas covers the still once the loop has its images. No fade: the
+   fly-by's effects hide it with an inline opacity while they draw over it. */
 .home-alt__canvas {
   opacity: 0;
-  transition: opacity 400ms ease;
 }
 
 .home-alt__canvas.is-playing {
@@ -48,6 +49,7 @@
 
 .home-alt__text {
   display: grid;
+  align-content: center;
   gap: 18px;
   padding: clamp(18px, 2vw, 30px);
   color: var(--showcase-ink);
@@ -139,6 +141,5 @@
 @media (max-width: 900px) {
   .home-alt {
     grid-template-columns: minmax(0, 1fr);
-    align-items: start;
   }
 }

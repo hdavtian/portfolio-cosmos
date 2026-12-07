@@ -28,9 +28,15 @@ const TARGETS = [
   ".showcase-shot__frame > img",
   ".showcase-feature__image",
   ".showcase-feature.is-running .showcase-feature__canvas",
+  // HD-26's alternate homepage: the still, then the loop once it plays over it.
+  ".home-alt__still",
+  ".home-alt__canvas.is-playing",
 ].join(", ");
-/** Text it disturbs (the feature cards'): bent by an SVG displacement filter, the same three ways. */
-const TEXT_TARGETS = ".showcase-feature__title, .showcase-feature__note, .showcase-feature__cta";
+/** Text it disturbs (the feature cards' and the alternate homepage's): bent by an SVG displacement filter, the same three ways. */
+const TEXT_TARGETS = [
+  ".showcase-feature__title, .showcase-feature__note, .showcase-feature__cta",
+  ".home-alt__title, .home-alt__note, .home-alt__enter, .home-alt__browse",
+].join(", ");
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const MAX_HEAT = 16;
