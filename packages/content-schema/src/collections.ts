@@ -2,6 +2,7 @@ import { z } from "zod";
 import { aboutDeckSlideSchema, pathTravelMessageSchema } from "./about.js";
 import { cosmosIntroductionSchema, cosmosPlanetSchema, guidedTourSchema } from "./cosmos.js";
 import { creditCategorySchema, creditSchema } from "./credits.js";
+import { homepageSchema, HOMEPAGE_DEFAULT } from "./homepage.js";
 import { mediaAssetSchema } from "./media.js";
 import { technologySchema } from "./technology.js";
 import {
@@ -25,6 +26,9 @@ export const singletonSchemas = {
   // Defaulted, so a release from before it existed still validates, and a
   // publish is not blocked until the order has been saved once.
   resumeSkills: resumeSkillsSchema.default({ headingOrder: [], closingLines: [] }),
+  // HD-26: which homepage visitors see. Defaulted for the same reason: off
+  // until it is saved.
+  homepage: homepageSchema.default(HOMEPAGE_DEFAULT),
 } as const;
 
 // Ordered, slug-keyed entity collections. The key is the MongoDB collection name.

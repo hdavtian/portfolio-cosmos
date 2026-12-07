@@ -1,0 +1,144 @@
+/* HD-26: the alternate homepage (pages/UniverseHome.tsx). The universe's
+   stills play large, with the way in beside them; the project list is one
+   quiet link away. Same type and gold as the feature cards. */
+.home-alt {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  align-items: center;
+  gap: clamp(20px, 3vw, 56px);
+  max-width: 1480px;
+  width: 100%;
+  margin: 0 auto;
+  padding-inline: var(--showcase-gutter);
+  padding-block: calc(var(--showcase-gutter) + 64px) 10vh;
+}
+
+.home-alt__media {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.55);
+}
+
+.home-alt__still,
+.home-alt__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.home-alt__still {
+  object-fit: cover;
+}
+
+/* The canvas covers the still once the loop has its images. */
+.home-alt__canvas {
+  opacity: 0;
+  transition: opacity 400ms ease;
+}
+
+.home-alt__canvas.is-playing {
+  opacity: 1;
+}
+
+.home-alt__text {
+  display: grid;
+  gap: 18px;
+  padding: clamp(18px, 2vw, 30px);
+  color: var(--showcase-ink);
+  background: rgba(10, 12, 16, 0.58);
+  backdrop-filter: blur(10px);
+}
+
+.home-alt__title {
+  margin: 0;
+  font-family: var(--showcase-display);
+  font-weight: 900;
+  font-size: clamp(2.2rem, 4.2vw, 4.4rem);
+  line-height: 0.9;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+.home-alt__note {
+  margin: 0;
+  max-width: 42ch;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--showcase-ink-quiet);
+}
+
+.home-alt__actions {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+/* The way in: a gold plate like the nav's and the cards'. */
+.home-alt__enter {
+  position: relative;
+  z-index: 0;
+  display: inline-block;
+  padding: 14px 28px;
+  font-family: var(--showcase-mono);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #111;
+}
+
+.home-alt__enter::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #ffcc2e;
+  box-shadow: 0 0 22px rgb(255 204 46 / 0.45);
+  transform: skewX(-16deg);
+  transition: box-shadow 160ms ease, background 160ms ease;
+}
+
+.home-alt__enter:hover::before,
+.home-alt__enter:focus-visible::before {
+  background: #ffd84f;
+  box-shadow: 0 0 34px rgb(255 204 46 / 0.75);
+}
+
+.home-alt__enter:focus-visible,
+.home-alt__browse:focus-visible {
+  outline: 2px solid #ffcc2e;
+  outline-offset: 6px;
+}
+
+.home-alt__browse {
+  min-height: 44px;
+  padding: 0;
+  font: inherit;
+  font-family: var(--showcase-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--showcase-ink-quiet);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.home-alt__browse:hover {
+  color: var(--showcase-ink);
+}
+
+@media (max-width: 900px) {
+  .home-alt {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+}

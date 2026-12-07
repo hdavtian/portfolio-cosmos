@@ -18,10 +18,9 @@ const ShowcaseLayout = lazy(() =>
     default: module.ShowcaseLayout,
   })),
 );
-const ShowcaseIndexPage = lazy(() =>
-  import("../features/showcase/pages/ShowcaseIndexPage").then((module) => ({
-    default: module.ShowcaseIndexPage,
-  })),
+// HD-26: "/" is the project list or the alternate homepage, per the admin setting.
+const ShowcaseHomeRoute = lazy(() =>
+  import("../features/showcase/pages/ShowcaseHomeRoute").then((module) => ({ default: module.ShowcaseHomeRoute })),
 );
 const ShowcaseProjectPage = lazy(() =>
   import("../features/showcase/pages/ShowcaseProjectPage").then((module) => ({
@@ -76,7 +75,7 @@ const routes: RouteObject[] = [
         // running between the two.
         element: <LazyRoute><ShowcaseLayout /></LazyRoute>,
         children: [
-          { index: true, element: <LazyRoute><ShowcaseIndexPage /></LazyRoute> },
+          { index: true, element: <LazyRoute><ShowcaseHomeRoute /></LazyRoute> },
           { path: "resume", element: <LazyRoute><ShowcaseResumePage /></LazyRoute> },
           // HD-4. Lazy like the rest, so the proof-of-work code only loads for
           // somebody who actually opens the form.
