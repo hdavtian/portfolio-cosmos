@@ -7,7 +7,8 @@
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
   /* The picture and the text panel are the same height, side by side. */
   align-items: stretch;
-  gap: clamp(20px, 3vw, 56px);
+  /* Touching, edge to edge. */
+  gap: 0;
   max-width: 1480px;
   width: 100%;
   margin: 0 auto;
@@ -18,6 +19,11 @@
 .home-alt__media {
   position: relative;
   display: block;
+  /* 16:9 sets its height when the picture is the taller panel. When the text
+     is taller, the row stretches the picture's height; the width must stay
+     the column's, or the ratio widens it into the text panel. */
+  width: 100%;
+  min-width: 0;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: #000;
