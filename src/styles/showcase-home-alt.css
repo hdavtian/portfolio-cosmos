@@ -2,6 +2,7 @@
    stills play large, with the way in beside them; the project list is one
    quiet link away. Same type and gold as the feature cards. */
 .home-alt {
+  --home-alt-gold: #ffcc2e;
   flex: 1;
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
@@ -27,6 +28,7 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: #000;
+  border: 2px solid var(--home-alt-gold);
   box-shadow: 0 30px 80px rgb(0 0 0 / 0.55);
 }
 
@@ -55,6 +57,9 @@
 
 .home-alt__text {
   display: grid;
+  /* Gold on its three outer sides: the picture's border is the shared edge. */
+  border: 2px solid var(--home-alt-gold);
+  border-left: 0;
   align-content: center;
   gap: 18px;
   padding: clamp(18px, 2vw, 30px);
@@ -147,5 +152,11 @@
 @media (max-width: 900px) {
   .home-alt {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Stacked: the text sits under the picture, so its top is the shared edge. */
+  .home-alt__text {
+    border-left: 2px solid var(--home-alt-gold);
+    border-top: 0;
   }
 }
