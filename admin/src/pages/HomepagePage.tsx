@@ -124,8 +124,8 @@ function HomepageEditor({ stored }: { stored: SingletonResponse<Homepage> }) {
           They don&apos;t count as being in the test. <code>?home=off</code> returns the tab to normal.
         </p>
         <p style={{ margin: "10px 0 0", display: "flex", gap: 18, flexWrap: "wrap" }}>
-          <a href={`${SITE}/?home=alternate`} target="_blank" rel="noreferrer">
-            Alternate homepage
+          <a href={`${SITE}/?home=3duniverse`} target="_blank" rel="noreferrer">
+            3D universe homepage
           </a>
           <a href={`${SITE}/?home=current`} target="_blank" rel="noreferrer">
             Current homepage
