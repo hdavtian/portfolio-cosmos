@@ -89,3 +89,42 @@ export const drawGlitch = (
   context.fillStyle = "rgba(255, 255, 255, 0.18)";
   for (let i = 0; i < 2; i += 1) context.fillRect(0, Math.random() * height, width, 1 + Math.random() * 3);
 };
+
+/** A small canvas reused by every pixelated frame. */
+let pixelCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * A cut through pixels: the old still coarsens into blocks, swaps for the new
+ * one at the blockiest point, and sharpens back. `progress` runs 0 to 1.
+ */
+export const drawPixelate = (
+  context: CanvasRenderingContext2D,
+  from: HTMLImageElement,
+  to: HTMLImageElement,
+  progress: number,
+  scale: number,
+  /** The old still's zoom where its hold ended, so the cut doesn't jump. */
+  fromScale = scale,
+) => {
+  const { width, height } = context.canvas;
+  const [image, imageScale] = progress < 0.5 ? [from, fromScale] : [to, scale];
+  // 0 at either end, 1 in the middle, eased so the blocks hold a moment at their coarsest.
+  const coarse = Math.sin(Math.PI * progress) ** 0.7;
+  const block = Math.max(1, Math.round(1 + coarse * Math.max(width, height) * 0.045));
+  if (block <= 1) {
+    drawCover(context, image, imageScale);
+    return;
+  }
+  pixelCanvas ??= document.createElement("canvas");
+  pixelCanvas.width = Math.max(1, Math.ceil(width / block));
+  pixelCanvas.height = Math.max(1, Math.ceil(height / block));
+  const small = pixelCanvas.getContext("2d");
+  if (!small) return;
+  // The still drawn tiny (cover-fit to the small canvas, so framed the same),
+  // then blown back up without smoothing: hard-edged blocks.
+  small.imageSmoothingEnabled = true;
+  drawCover(small, image, imageScale);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(pixelCanvas, 0, 0, pixelCanvas.width * block, pixelCanvas.height * block);
+  context.imageSmoothingEnabled = true;
+};

@@ -5,6 +5,7 @@ import { trackEvent } from "../../../lib/analytics";
 import {
   drawCover,
   drawGlitch,
+  drawPixelate,
   GLITCH_MS,
   HOLD_MS,
   loadImage,
@@ -17,8 +18,13 @@ import { prefetchCinematic } from "../lib/cinematicPrefetch";
 import "../../../styles/showcase-home-alt.css";
 
 const UNIVERSE_STILLS = stills("universe");
-/** Each still holds a little longer here than on the card: it runs on its own. */
-const LOOP_HOLD_MS = HOLD_MS * 2.4;
+/**
+ * Each still holds much longer here than on the card, since it runs on its
+ * own, and each cut takes its time: three times the first version's pace.
+ */
+const LOOP_HOLD_MS = HOLD_MS * 2.4 * 3;
+const CUT_MS = GLITCH_MS * 3;
+
 /** The universe's code starts loading this long after the page settles. */
 const PREFETCH_AFTER_MS = 1500;
 
@@ -38,6 +44,8 @@ function useStillLoop(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
     size();
     window.addEventListener("resize", size);
     const noise = makeNoise();
+    // Each cut goes through static or pixels, picked at random per visit.
+    const cuts = Array.from({ length: 12 }, () => (Math.random() < 0.5 ? "pixels" : "static"));
 
     void Promise.all(UNIVERSE_STILLS.map(loadImage)).then((loaded) => {
       if (cancelled) return;
@@ -55,8 +63,9 @@ function useStillLoop(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
         const previous = images[(index - 1 + images.length) % images.length];
         // Each still pushes in slowly while it holds.
         const scale = 1 + ZOOM * (into / LOOP_HOLD_MS);
-        if (index > 0 && into < GLITCH_MS) {
-          drawGlitch(context, previous, current, into / GLITCH_MS, scale, noise);
+        if (index > 0 && into < CUT_MS) {
+          if (cuts[index % cuts.length] === "pixels") drawPixelate(context, previous, current, into / CUT_MS, scale, 1 + ZOOM);
+          else drawGlitch(context, previous, current, into / CUT_MS, scale, noise);
         } else {
           drawCover(context, current, scale);
         }
