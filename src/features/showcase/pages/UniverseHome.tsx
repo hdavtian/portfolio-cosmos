@@ -17,7 +17,8 @@ import {
 import { prefetchCinematic } from "../lib/cinematicPrefetch";
 import "../../../styles/showcase-home-alt.css";
 
-const UNIVERSE_STILLS = stills("universe");
+/** Harma's captures of the universe, public/images/features/universe-1 to 18. */
+const UNIVERSE_STILLS = stills("universe", 18);
 /**
  * Each still holds much longer here than on the card, since it runs on its
  * own, and each cut takes its time: three times the first version's pace.
@@ -44,35 +45,53 @@ function useStillLoop(canvasRef: React.RefObject<HTMLCanvasElement | null>) {
     size();
     window.addEventListener("resize", size);
     const noise = makeNoise();
-    // Each cut goes through static or pixels, picked at random per visit.
-    const cuts = Array.from({ length: 12 }, () => (Math.random() < 0.5 ? "pixels" : "static"));
+    // Each cut goes through static or pixels, picked at random as it comes.
+    const cutKind = () => (Math.random() < 0.5 ? "pixels" : "static");
 
-    void Promise.all(UNIVERSE_STILLS.map(loadImage)).then((loaded) => {
+    // The stills arrive in order as they load; the loop starts with the first
+    // two and takes in the rest as they come, so it doesn't wait on all of them.
+    const images: HTMLImageElement[] = [];
+    let current = 0;
+    let previous: number | null = null;
+    let cut = cutKind();
+    let holdStart = 0;
+    const step = (now: number) => {
       if (cancelled) return;
-      const images = loaded.filter((image): image is HTMLImageElement => image !== null);
-      if (images.length < 2) return;
-      canvas.classList.add("is-playing");
-      const start = performance.now();
-      const step = (now: number) => {
-        if (cancelled) return;
-        // A frame's timestamp can fall just before `start`.
-        const t = Math.max(0, now - start);
-        const index = Math.floor(t / LOOP_HOLD_MS);
-        const into = t - index * LOOP_HOLD_MS;
-        const current = images[index % images.length];
-        const previous = images[(index - 1 + images.length) % images.length];
-        // Each still pushes in slowly while it holds.
-        const scale = 1 + ZOOM * (into / LOOP_HOLD_MS);
-        if (index > 0 && into < CUT_MS) {
-          if (cuts[index % cuts.length] === "pixels") drawPixelate(context, previous, current, into / CUT_MS, scale, 1 + ZOOM);
-          else drawGlitch(context, previous, current, into / CUT_MS, scale, noise);
-        } else {
-          drawCover(context, current, scale);
-        }
-        frame = requestAnimationFrame(step);
-      };
+      // A frame's timestamp can fall just before the hold started.
+      let into = Math.max(0, now - holdStart);
+      if (into >= LOOP_HOLD_MS) {
+        previous = current;
+        current = (current + 1) % images.length;
+        cut = cutKind();
+        holdStart = now;
+        into = 0;
+      }
+      // Each still pushes in slowly while it holds.
+      const scale = 1 + ZOOM * (into / LOOP_HOLD_MS);
+      if (previous !== null && into < CUT_MS) {
+        const from = images[previous];
+        const to = images[current];
+        if (cut === "pixels") drawPixelate(context, from, to, into / CUT_MS, scale, 1 + ZOOM);
+        else drawGlitch(context, from, to, into / CUT_MS, scale, noise);
+      } else {
+        drawCover(context, images[current], scale);
+      }
       frame = requestAnimationFrame(step);
-    });
+    };
+    const loads = UNIVERSE_STILLS.map(loadImage);
+    void (async () => {
+      for (const load of loads) {
+        const image = await load;
+        if (cancelled) return;
+        if (!image) continue;
+        images.push(image);
+        if (images.length === 2) {
+          canvas.classList.add("is-playing");
+          holdStart = performance.now();
+          frame = requestAnimationFrame(step);
+        }
+      }
+    })();
 
     return () => {
       cancelled = true;

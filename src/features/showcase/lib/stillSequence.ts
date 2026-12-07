@@ -2,7 +2,9 @@
  * Stills played through bursts of static: the feature cards (HD-25) and the
  * alternate homepage (HD-26) both draw with these.
  */
-export const stills = (name: string) => [1, 2, 3, 4, 5].map((n) => `/images/features/${name}-${n}.webp`);
+/** The stills /images/features/<name>-1.webp to -<count>.webp, in order. */
+export const stills = (name: string, count = 5) =>
+  Array.from({ length: count }, (_, i) => `/images/features/${name}-${i + 1}.webp`);
 
 /** How long each still holds and the static burst at each cut, in ms. */
 export const HOLD_MS = 560;
