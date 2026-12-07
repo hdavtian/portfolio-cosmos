@@ -30,13 +30,18 @@ const session = () => window.sessionStorage;
 const asVariant = (value: string | null): HomeVariant | null =>
   value === "current" || value === "alternate" ? value : null;
 
+/** The preview address's names for the two pages. */
+const PREVIEW_NAMES: Record<string, HomeVariant> = { "3duniverse": "alternate", current: "current" };
+
 /**
- * `?home=alternate` or `?home=current` shows that page for the rest of the
+ * `?home=3duniverse` or `?home=current` shows that page for the rest of the
  * visit (tab), whatever the setting; `?home=` with anything else clears it.
+ * Only a preview: visitors are never sent to these addresses, "/" itself
+ * shows whichever page the setting gives them.
  */
 const readPreview = (): HomeVariant | null => {
   const param = new URLSearchParams(window.location.search).get("home");
-  if (param !== null) write(session, PREVIEW_KEY, asVariant(param));
+  if (param !== null) write(session, PREVIEW_KEY, PREVIEW_NAMES[param.toLowerCase()] ?? null);
   return asVariant(read(session, PREVIEW_KEY));
 };
 

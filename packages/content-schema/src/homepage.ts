@@ -27,7 +27,7 @@ export interface HomeVariantInput {
   mode: HomepageMode;
   /** Phones are never in the test. */
   isPhone: boolean;
-  /** `?home=alternate|current`: shows that page, whatever the setting, for a look. */
+  /** `?home=3duniverse|current`: shows that page, whatever the setting, for a look. */
   preview: HomeVariant | null;
   /** The version this visitor was given in an earlier split, if any. */
   assigned: HomeVariant | null;
