@@ -7,7 +7,6 @@ import {
   drawGlitch,
   drawPixelate,
   GLITCH_MS,
-  HOLD_MS,
   loadImage,
   makeNoise,
   reducedMotion,
@@ -19,11 +18,8 @@ import "../../../styles/showcase-home-alt.css";
 
 /** Harma's captures of the universe, public/images/features/universe-1 to 18. */
 const UNIVERSE_STILLS = stills("universe", 18);
-/**
- * Each still holds much longer here than on the card, since it runs on its
- * own, and each cut takes its time: three times the first version's pace.
- */
-const LOOP_HOLD_MS = HOLD_MS * 2.4 * 3;
+/** Each still is on screen for 3 s, its cut in included, pushing in slowly throughout. */
+const LOOP_HOLD_MS = 3000;
 const CUT_MS = GLITCH_MS * 3;
 
 /** The universe's code starts loading this long after the page settles. */
