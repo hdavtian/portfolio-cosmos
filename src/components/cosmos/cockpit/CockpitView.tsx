@@ -20,6 +20,7 @@ import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { JobSkill } from "../spaceContent";
 import { setMainViewMode } from "./holoChart3D";
 import { usePilotMotion } from "./usePilotMotion";
+import { setWindshieldViewSource, windshieldMove } from "./windshieldView";
 import type * as THREE from "three";
 import type { HoloBody } from "./CockpitHoloMap";
 import "../MoonOrbitHtmlLayout.scss";
@@ -798,6 +799,21 @@ const CockpitView: React.FC<Props> = ({
     setMainViewMode(mainMode);
   }, [mainMode]);
   useEffect(() => () => setMainViewMode("shown"), []);
+  // HD-27: the universe behind follows the windshield as the painting pans
+  // and zooms (read live, so a pan in progress is followed). The drift with
+  // the mouse is left out: the space outside the glass stays put.
+  useEffect(() => {
+    setWindshieldViewSource(() => {
+      const pano = panoRef.current;
+      if (!pano) return null;
+      const transform = getComputedStyle(pano).transform;
+      if (!transform || transform === "none") return null;
+      const live = new DOMMatrixReadOnly(transform);
+      const front = placement("front", window.innerWidth, window.innerHeight);
+      return windshieldMove(front, { k: live.a, tx: live.e, ty: live.f });
+    });
+    return () => setWindshieldViewSource(null);
+  }, []);
   // A wall's live screens run while it's in view or being zoomed into or out
   // of; once a zoom lands, the full-size screen takes over.
   const showLeftScreens =
