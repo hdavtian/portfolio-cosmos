@@ -192,7 +192,7 @@ import CockpitTargeting from "./cockpit/CockpitTargeting";
 import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
-import { getWindshieldView } from "./cockpit/windshieldView";
+import { setWindshieldScene } from "./cockpit/windshieldView";
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -7066,41 +7066,6 @@ export default function ResumeSpace3D({
     });
     cockpitOrbitLinesRef.current = null;
   };
-  // HD-27: turned to a wall (or zoomed into a screen), the windshield is off
-  // to one side and scaled; the view through it moves and scales with it, so
-  // the ship's heading stays in the middle of the glass instead of the scene
-  // beside it showing (which looked like flying sideways). The camera itself
-  // doesn't move: its view is offset, as a window onto a larger picture.
-  const windshieldViewKeyRef = useRef("");
-  const followWindshield = (cam: THREE.Camera) => {
-    const perspective = cam as THREE.PerspectiveCamera;
-    if (!perspective.isPerspectiveCamera) return;
-    const view = getWindshieldView();
-    const mount = mountRef.current;
-    const width = mount?.clientWidth || window.innerWidth;
-    const height = mount?.clientHeight || window.innerHeight;
-    if (!view) {
-      if (windshieldViewKeyRef.current) releaseWindshieldView(perspective);
-      return;
-    }
-    const key = `${width}x${height} ${view.scale.toFixed(5)} ${view.offsetX.toFixed(2)} ${view.offsetY.toFixed(2)}`;
-    if (key === windshieldViewKeyRef.current) return;
-    windshieldViewKeyRef.current = key;
-    // The window shows this part of the front view's picture.
-    perspective.setViewOffset(
-      width,
-      height,
-      -view.offsetX / view.scale,
-      -view.offsetY / view.scale,
-      width / view.scale,
-      height / view.scale,
-    );
-  };
-  const releaseWindshieldView = (cam?: THREE.Camera | null) => {
-    windshieldViewKeyRef.current = "";
-    const perspective = (cam ?? sceneRef.current.camera) as THREE.PerspectiveCamera | undefined;
-    if (perspective?.isPerspectiveCamera && perspective.view?.enabled) perspective.clearViewOffset();
-  };
   enterCockpitRef.current = (source = "details") => {
     // "See details" opens it at any moon; the button and the sticky
     // preference anywhere the cockpit is allowed.
@@ -7243,7 +7208,6 @@ export default function ResumeSpace3D({
       cam.lookAt(target);
       lastShipPosition.copy(shipPosition);
       cam.updateMatrixWorld();
-      followWindshield(cam);
       const controls = sceneRef.current.controls;
       if (controls) {
         controls.setLookAt(cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, false);
@@ -7277,7 +7241,6 @@ export default function ResumeSpace3D({
       // curtain covers the cut), bring back the memories and labels, and
       // leave the ship's visibility to the destination.
       cockpitFrameRef.current = null;
-      releaseWindshieldView();
       cockpitCameraRef.current = null;
       const controls = sceneRef.current.controls;
       if (controls && !controls.enabled) controls.enabled = true;
@@ -7299,7 +7262,6 @@ export default function ResumeSpace3D({
       // Behind the black, hand the camera back: in orbit, straight to the
       // orbit camera's pose (no sweep); traveling, to the usual chase view.
       cockpitFrameRef.current = null;
-      releaseWindshieldView();
       if (isOrbiting()) {
         cockpitCameraRef.current = (instruction, cam, controls) => {
           const p = instruction.cameraPosition;
@@ -7393,6 +7355,11 @@ export default function ResumeSpace3D({
     }, 250);
     return () => window.clearInterval(timer);
   });
+  // HD-27: the cockpit moves the universe's element with its windshield.
+  useEffect(() => {
+    setWindshieldScene(mountRef.current);
+    return () => setWindshieldScene(null);
+  }, []);
   // C opens or leaves the cockpit (not while typing).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -16056,13 +16023,7 @@ export default function ResumeSpace3D({
       const cockpitStage = cockpitStageRef.current;
       const inCockpit = cockpitStage === "inside" || cockpitStage === "approach";
       if (inCockpit) {
-        // Placed in the straight-ahead view: turned to a wall, the camera's
-        // view is offset to follow the windshield (followWindshield).
-        let view = cam as THREE.PerspectiveCamera;
-        if (view.isPerspectiveCamera && view.view?.enabled) {
-          view = view.clone();
-          view.clearViewOffset();
-        }
+        const view = cam as THREE.PerspectiveCamera;
         view.updateMatrixWorld();
         const camToCenter = view.position.distanceTo(moonCenter);
         const horizonDist = Math.sqrt(Math.max(1, camToCenter * camToCenter - moonRadius * moonRadius));
