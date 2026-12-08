@@ -500,6 +500,7 @@ const lensShader = {
     uRadius: { value: 0.05 },
     uAspect: { value: 1 },
     uStrength: { value: 0 },
+    uRing: { value: 1 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -514,6 +515,7 @@ const lensShader = {
     uniform float uRadius;
     uniform float uAspect;
     uniform float uStrength;
+    uniform float uRing;
     varying vec2 vUv;
     void main() {
       vec2 d = vUv - uCenter;
@@ -533,7 +535,7 @@ const lensShader = {
       vec4 color = texture2D(tDiffuse, vUv + offset);
       // Einstein ring: a thin brightening just outside the shadow.
       float ring = exp(-pow((r - uRadius * 1.35) / (uRadius * 0.08), 2.0));
-      color.rgb += color.rgb * ring * 0.9 * uStrength + vec3(0.06, 0.05, 0.04) * ring * uStrength;
+      color.rgb += (color.rgb * ring * 0.9 * uStrength + vec3(0.06, 0.05, 0.04) * ring * uStrength) * uRing;
       gl_FragColor = color;
     }
   `,
@@ -596,6 +598,10 @@ const ANOMALIES: AnomalyDef[] = [
   { kind: 2, direction: new THREE.Vector3(-0.25, -0.62, -0.74), distance: 43_000, size: 7_000, tilt: 1, seed: 0.37, colors: "mixed" },
 ];
 
+/** HD-28: the lensing pass is gone this close to the real black hole, full from LENS_FADE_FAR. */
+const LENS_FADE_NEAR = 8000;
+const LENS_FADE_FAR = 14000;
+
 export class UniverseBackdrop {
   readonly group = new THREE.Group();
   private readonly renderer: THREE.WebGLRenderer;
@@ -632,6 +638,7 @@ export class UniverseBackdrop {
   private readonly lensWorld = new THREE.Vector3();
   private readonly lensProjected = new THREE.Vector3();
   private readonly dust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private lensTarget: { position: THREE.Vector3; coreRadius: number } | null = null;
   private readonly anomalies: Array<{
     mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
     def: AnomalyDef;
@@ -740,16 +747,18 @@ export class UniverseBackdrop {
    * radius; disabled when the backdrop is hidden or the hole is off screen.
    */
   updateLensPass(pass: ShaderPass, camera: THREE.PerspectiveCamera): void {
+    // HD-28: a real black hole in the scene takes over from the card.
+    const target = this.lensTarget;
     const hole = this.anomalies.find((entry) => entry.def.kind === 2);
-    if (!hole || !this.group.visible) {
+    if (!target && (!hole || !this.group.visible)) {
       pass.enabled = false;
       return;
     }
-    const world = hole.mesh.getWorldPosition(this.lensWorld);
+    const world = target ? this.lensWorld.copy(target.position) : hole!.mesh.getWorldPosition(this.lensWorld);
     const distance = camera.position.distanceTo(world);
     this.lensProjected.copy(world).project(camera);
     const inFront = this.lensProjected.z > -1 && this.lensProjected.z < 1;
-    const coreWorld = hole.def.size * 0.5 * BLACK_HOLE_CORE_SHARE;
+    const coreWorld = target ? target.coreRadius : hole!.def.size * 0.5 * BLACK_HOLE_CORE_SHARE;
     const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const radius = (coreWorld / Math.max(1, halfHeight)) * 0.5;
     const u = this.lensProjected.x * 0.5 + 0.5;
@@ -757,13 +766,31 @@ export class UniverseBackdrop {
     const margin = radius * 6;
     const onScreen =
       inFront && u > -margin && u < 1 + margin && v > -margin && v < 1 + margin && radius > 0.0015;
-    pass.enabled = onScreen;
-    if (!onScreen) return;
+    // HD-28: close to the real black hole the bending warps the ship and
+    // everything near it; it draws its own look there, so the pass fades out.
+    const nearFade = target ? THREE.MathUtils.smoothstep(distance, LENS_FADE_NEAR, LENS_FADE_FAR) : 1;
+    pass.enabled = onScreen && nearFade > 0.01;
+    if (!pass.enabled) return;
     const uniforms = pass.uniforms;
     (uniforms.uCenter.value as THREE.Vector2).set(u, v);
     uniforms.uRadius.value = radius;
     uniforms.uAspect.value = camera.aspect;
-    uniforms.uStrength.value = this.style === "vivid" ? 1 : 0.8;
+    uniforms.uStrength.value = (this.style === "vivid" ? 1 : 0.8) * nearFade;
+    // HD-28: the real black hole draws its own photon ring; the pass's ring
+    // (made for the far card) is left out.
+    uniforms.uRing.value = target ? 0 : 1;
+  }
+
+  /**
+   * HD-28: bend light around a real black hole in the scene (its center and
+   * shadow radius) instead of the backdrop's card, which is hidden while a
+   * target is set. Null goes back to the card.
+   */
+  setLensTarget(target: { position: THREE.Vector3; coreRadius: number } | null): void {
+    this.lensTarget = target;
+    for (const { mesh, def } of this.anomalies) {
+      if (def.kind === 2) mesh.visible = !target;
+    }
   }
 
   /** Where lightspeed state and heading come from (read once per frame). */

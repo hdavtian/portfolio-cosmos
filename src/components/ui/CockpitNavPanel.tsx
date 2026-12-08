@@ -34,6 +34,7 @@ const PLANET_ORDER = [
   "projects",
   "portfolio",
   "career-gallery",
+  "black-hole", // HD-28
   "about",
 ];
 

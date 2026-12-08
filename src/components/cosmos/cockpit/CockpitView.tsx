@@ -274,6 +274,12 @@ interface Props {
    * computer has the moon's details.
    */
   openedForDetails?: boolean;
+  /**
+   * HD-28: holding at the Event Horizon. "pull": the black hole is drawing the
+   * ship in (a slow red warning glow); "burn": the engines fight it (the glow
+   * flares).
+   */
+  gravityWell?: "pull" | "burn" | null;
   stage: CockpitStage;
   /** The universe's log; its flight events go in the ship's log. */
   shipLogs?: ShipLogLike[];
@@ -311,6 +317,7 @@ interface Props {
 const CockpitView: React.FC<Props> = ({
   content,
   openedForDetails = false,
+  gravityWell = null,
   stage,
   gone = false,
   onLeave,
@@ -952,7 +959,7 @@ const CockpitView: React.FC<Props> = ({
   return createPortal(
     <div
       ref={rootRef}
-      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}${interference ? " cockpit--interference" : ""}`}
+      className={`cockpit cockpit--${stage} cockpit--at-${view}${gone ? " cockpit--gone" : ""}${moving ? " cockpit--moving" : ""}${navigation && view === "front" ? " cockpit--with-nav" : ""}${maximized ? " cockpit--maximized" : ""}${interference ? " cockpit--interference" : ""}${gravityWell ? ` cockpit--gravity-${gravityWell}` : ""}`}
       role="dialog"
       aria-label={`${title} — cockpit`}
       onPointerMove={onPointerMove}
@@ -1242,6 +1249,8 @@ const CockpitView: React.FC<Props> = ({
       </div>
 
       <div className="cockpit-vignette" aria-hidden="true" />
+      {/* HD-28: the black hole's warning glow (and the burn's flare). */}
+      <div className="cockpit-gravity" aria-hidden="true" />
 
       {/* Each side of the window is a clickable strip where there's somewhere to
           go, lit as the mouse nears it, its arrow pointing the way. */}

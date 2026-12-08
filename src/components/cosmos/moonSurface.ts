@@ -68,6 +68,10 @@ export interface MoonSurfaceController {
   /** Runs the scan from pole to pole, without braking (no-op once started). */
   reveal(): void;
   readonly revealed: boolean;
+  /** HD-28: the skin shown at once, and the scan runs over it again (no-op mid-scan). */
+  replay(): void;
+  /** HD-28: the skin shown at once, no scan. */
+  show(): void;
   /** The composed surface, for other views of the moon (the navicomputer's 3D chart). */
   readonly texture: THREE.Texture;
   dispose(): void;
@@ -254,6 +258,8 @@ export function attachMoonSurface(
   const uniforms = {
     uSkin: { value: texture },
     uReveal: { value: 0 },
+    // 1 keeps the skin on everywhere, so a replayed scan only sweeps its glow.
+    uKeep: { value: 0 },
     uScanColor: { value: new THREE.Color(color).multiplyScalar(1.7) },
   };
 
@@ -265,6 +271,7 @@ export function attachMoonSurface(
         `#include <common>
         uniform sampler2D uSkin;
         uniform float uReveal;
+        uniform float uKeep;
         uniform vec3 uScanColor;`,
       )
       .replace(
@@ -274,7 +281,7 @@ export function attachMoonSurface(
         // little each end so it starts and finishes off the sphere.
         float scanAt = 1.06 - uReveal * 1.12;
         float scanOffset = vMapUv.y - scanAt;
-        float scanShown = smoothstep(-0.003, 0.003, scanOffset);
+        float scanShown = max(uKeep, smoothstep(-0.003, 0.003, scanOffset));
         diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uSkin, vMapUv).rgb, scanShown);`,
       )
       .replace(
@@ -338,6 +345,18 @@ export function attachMoonSurface(
       return uniforms.uReveal.value >= 1;
     },
     reveal() {
+      run(false);
+    },
+    show() {
+      uniforms.uKeep.value = 1;
+      uniforms.uReveal.value = 1;
+      started = true;
+    },
+    replay() {
+      if (uniforms.uReveal.value > 0 && uniforms.uReveal.value < 1) return;
+      uniforms.uKeep.value = 1;
+      uniforms.uReveal.value = 0;
+      started = false;
       run(false);
     },
     dispose() {
