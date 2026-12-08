@@ -43,6 +43,9 @@ const RESCUE_MAX_SAVED = 10;
 const DIVE_S = 4.5;
 const INSIDE_S = 1.6;
 const OUT_S = 7;
+/** Coming round from behind the black hole instead (a longer way): this share of rescues, and its time. */
+const ARC_SHARE = 0.4;
+const ARC_OUT_S = 9;
 /** Gap between pages in the train behind it (s along its path). */
 const TRAIN_GAP_S = 0.32;
 
@@ -54,7 +57,7 @@ export interface RescueHammer {
   borrow(at: THREE.Vector3): boolean;
   setBorrowScale(scale: number): void;
   setBorrowHidden(hidden: boolean): void;
-  teleport(at: THREE.Vector3): void;
+  teleport(at: THREE.Vector3, facing?: THREE.Vector3): void;
   release(): void;
 }
 
@@ -127,6 +130,9 @@ export class BlackHoleInfall {
     /** Where it comes back out (just off the black disk), and where it passes the camera. */
     emerge: THREE.Vector3;
     exit: THREE.Vector3;
+    /** Coming round from behind: the curve's control point (wide of the hole); null comes straight out. */
+    around: THREE.Vector3 | null;
+    outSeconds: number;
     out: boolean;
     longest: number;
   } | null = null;
@@ -327,9 +333,9 @@ export class BlackHoleInfall {
       // Following Mjolnir out of the black hole, on its path a little behind it.
       m.savedFor += dt;
       const r = this.rescue;
-      if (!r || m.savedFor > OUT_S + m.delay + 4) return false;
+      if (!r || m.savedFor > r.outSeconds + m.delay + 4) return false;
       this.outPath(r.time - DIVE_S - INSIDE_S - m.delay, m.holder.position);
-      m.holder.position.addScaledVector(m.spread, THREE.MathUtils.clamp((m.savedFor - m.delay) / OUT_S, 0, 1));
+      m.holder.position.addScaledVector(m.spread, THREE.MathUtils.clamp((m.savedFor - m.delay) / r.outSeconds, 0, 1));
     }
 
     const r = m.holder.position.distanceTo(this.center);
@@ -389,15 +395,31 @@ export class BlackHoleInfall {
     const entry = this.edgePoint(camera, new THREE.Vector3(), 4, 18);
     if (!hammer.borrow(entry)) return false;
 
-    // Out of the disk on the camera's side, a little off center, and past the
-    // camera to one side (clear of the Falcon).
+    // Straight out of the disk on the camera's side, a little off center; or
+    // (sometimes) round from behind the black hole, swinging wide past its
+    // edge. Either way on past the camera to one side (clear of the Falcon).
     const toCamera = this.tmp.copy(camera.position).sub(this.center).normalize();
-    const emerge = new THREE.Vector3()
-      .copy(this.center)
-      .addScaledVector(toCamera, this.shadowRadius * 1.05)
-      .addScaledVector(this.right, (Math.random() - 0.5) * this.shadowRadius * 0.8)
-      .addScaledVector(this.up, (Math.random() - 0.5) * this.shadowRadius * 0.5);
     const side = Math.random() < 0.5 ? -1 : 1;
+    const R = this.shadowRadius;
+    let around: THREE.Vector3 | null = null;
+    const emerge = new THREE.Vector3();
+    if (Math.random() < ARC_SHARE) {
+      const sideways = new THREE.Vector3()
+        .addScaledVector(this.right, side)
+        .addScaledVector(this.up, (Math.random() - 0.5) * 0.8)
+        .normalize();
+      emerge.copy(this.center).addScaledVector(toCamera, -R * 1.3).addScaledVector(sideways, R * 0.6);
+      around = new THREE.Vector3()
+        .copy(this.center)
+        .addScaledVector(sideways, R * (2.4 + Math.random() * 0.8))
+        .addScaledVector(toCamera, R * 0.4);
+    } else {
+      emerge
+        .copy(this.center)
+        .addScaledVector(toCamera, R * 1.05)
+        .addScaledVector(this.right, (Math.random() - 0.5) * R * 0.8)
+        .addScaledVector(this.up, (Math.random() - 0.5) * R * 0.5);
+    }
     const exit = new THREE.Vector3()
       .copy(camera.position)
       .addScaledVector(this.right, side * (14 + Math.random() * 22))
@@ -438,24 +460,44 @@ export class BlackHoleInfall {
         fadeOut: 1,
       });
     }
-    this.rescue = { time: 0, entry, emerge, exit, out: false, longest: (count + 1) * TRAIN_GAP_S };
+    this.rescue = {
+      time: 0,
+      entry,
+      emerge,
+      exit,
+      around,
+      outSeconds: around ? ARC_OUT_S : OUT_S,
+      out: false,
+      longest: (count + 1) * TRAIN_GAP_S,
+    };
     return true;
   }
 
   /** The way back out, `s` seconds after it emerges: from the disk past the camera, then on. */
   private outPath(s: number, out: THREE.Vector3) {
     const r = this.rescue!;
-    const u = Math.max(0, s) / OUT_S;
+    const u = Math.max(0, s) / r.outSeconds;
     // Quick out of the hole, easing a little as it nears, then on past at speed.
     const f = u <= 1 ? 1 - (1 - u) ** 1.7 : 1 + 0.35 * (u - 1);
-    return out.copy(r.emerge).lerp(r.exit, f);
+    if (f <= 1) return r.around ? bezier(r.emerge, r.around, r.exit, f, out) : out.copy(r.emerge).lerp(r.exit, f);
+    // Past the camera: on the way it was going.
+    const tangent = r.around
+      ? this.tmp.subVectors(r.exit, r.around).multiplyScalar(2)
+      : this.tmp.subVectors(r.exit, r.emerge);
+    return out.copy(r.exit).addScaledVector(tangent, f - 1);
+  }
+
+  /** Which way it's heading as it comes out (so it faces us already, no turning round). */
+  private outHeading(out: THREE.Vector3) {
+    const r = this.rescue!;
+    return out.subVectors(r.around ?? r.exit, r.emerge).normalize();
   }
 
   private updateRescue(dt: number, camera: THREE.PerspectiveCamera | null, active: boolean) {
     const r = this.rescue!;
     const hammer = this.hammer;
     r.time += dt;
-    const end = DIVE_S + INSIDE_S + OUT_S + r.longest + 3;
+    const end = DIVE_S + INSIDE_S + r.outSeconds + r.longest + 3;
     if (r.time > end || !hammer || !hammer.isLoaded || (!active && r.time < DIVE_S)) {
       hammer?.release();
       this.rescue = null;
@@ -476,11 +518,11 @@ export class BlackHoleInfall {
     } else {
       if (!r.out) {
         r.out = true;
-        hammer.teleport(r.emerge);
+        hammer.teleport(r.emerge, this.outHeading(new THREE.Vector3()));
         hammer.setBorrowHidden(false);
       }
       this.outPath(r.time - DIVE_S - INSIDE_S, at);
-      if (r.time - DIVE_S - INSIDE_S > OUT_S + 1.5) hammer.setBorrowHidden(true);
+      if (r.time - DIVE_S - INSIDE_S > r.outSeconds + 1.5) hammer.setBorrowHidden(true);
     }
     hammer.root.position.copy(at);
     // Big enough to see from afar (it's only about a ship's length).

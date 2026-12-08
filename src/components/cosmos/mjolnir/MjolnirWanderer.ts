@@ -405,8 +405,10 @@ export class MjolnirWanderer {
   }
 
   /** While borrowed: moved somewhere at once, without a trail streaking there. */
-  teleport(at: THREE.Vector3): void {
+  teleport(at: THREE.Vector3, facing?: THREE.Vector3): void {
     this.root.position.copy(at);
+    // Already pointing the way it's going, so it doesn't swing round.
+    if (facing && facing.lengthSq() > 1e-8) this.heading.copy(facing).normalize();
     this.borrowPrev.copy(at);
     this.lastPosition.copy(at);
     for (const point of this.trailHistory) point.copy(at);
