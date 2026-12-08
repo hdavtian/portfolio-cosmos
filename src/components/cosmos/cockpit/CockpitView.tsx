@@ -20,7 +20,7 @@ import type { TechStackTreeNode } from "@hd/content-schema/tech-stack-tree";
 import type { JobSkill } from "../spaceContent";
 import { setMainViewMode } from "./holoChart3D";
 import { usePilotMotion } from "./usePilotMotion";
-import { setWindshieldViewSource, windshieldMove } from "./windshieldView";
+import { getWindshieldScene, windshieldMove } from "./windshieldView";
 import type * as THREE from "three";
 import type { HoloBody } from "./CockpitHoloMap";
 import "../MoonOrbitHtmlLayout.scss";
@@ -799,21 +799,36 @@ const CockpitView: React.FC<Props> = ({
     setMainViewMode(mainMode);
   }, [mainMode]);
   useEffect(() => () => setMainViewMode("shown"), []);
-  // HD-27: the universe behind follows the windshield as the painting pans
-  // and zooms (read live, so a pan in progress is followed). The drift with
-  // the mouse is left out: the space outside the glass stays put.
-  useEffect(() => {
-    setWindshieldViewSource(() => {
-      const pano = panoRef.current;
-      if (!pano) return null;
-      const transform = getComputedStyle(pano).transform;
-      if (!transform || transform === "none") return null;
-      const live = new DOMMatrixReadOnly(transform);
-      const front = placement("front", window.innerWidth, window.innerHeight);
-      return windshieldMove(front, { k: live.a, tx: live.e, ty: live.f });
-    });
-    return () => setWindshieldViewSource(null);
-  }, []);
+  // HD-27: the universe behind moves and scales with the windshield, with
+  // the painting's own transition, set in the same frame (see
+  // windshieldView.ts). The mouse drift is left out: the space outside the
+  // glass stays put. Leaving, it goes back to filling the window.
+  const front = placement("front", size.w, size.h);
+  const sceneMove = stage === "leaving" || gone ? null : windshieldMove(front, at);
+  const sceneTransform = sceneMove
+    ? `translate(${sceneMove.offsetX}px, ${sceneMove.offsetY}px) scale(${sceneMove.scale})`
+    : "";
+  useLayoutEffect(() => {
+    const scene = getWindshieldScene();
+    if (!scene) return;
+    scene.style.transformOrigin = "0 0";
+    scene.style.transitionProperty = "transform";
+    // The painting's own easing (CockpitView.scss), so the two move as one.
+    const pano = panoRef.current;
+    scene.style.transitionTimingFunction = pano ? getComputedStyle(pano).transitionTimingFunction : "ease";
+    scene.style.transitionDuration = sceneTransform ? `${moveMs}ms` : "0ms";
+    scene.style.transform = sceneTransform;
+  }, [sceneTransform, moveMs]);
+  useLayoutEffect(
+    () => () => {
+      const scene = getWindshieldScene();
+      if (!scene) return;
+      scene.style.transition = "";
+      scene.style.transform = "";
+      scene.style.transformOrigin = "";
+    },
+    [],
+  );
   // A wall's live screens run while it's in view or being zoomed into or out
   // of; once a zoom lands, the full-size screen takes over.
   const showLeftScreens =
