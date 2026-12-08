@@ -193,6 +193,7 @@ import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
+import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
@@ -1608,6 +1609,12 @@ type MoonTravelSignRecord = {
   arcStart?: THREE.Vector3;
   arcControl?: THREE.Vector3;
   arcEnd?: THREE.Vector3;
+  /**
+   * HD-27: the arc is in the camera's own space (spawned in the cockpit):
+   * the pilot's seat rides the orbit, so a path fixed in the world would
+   * sweep out of the windshield in a second.
+   */
+  cameraSpace?: boolean;
 };
 
 type JobMemoryType = "default" | "tech" | "code" | "memory";
@@ -2291,6 +2298,16 @@ export default function ResumeSpace3D({
   // HD-18: the Falcon and Mjolnir answer clicks (set each render, below), and
   // whether Mjolnir has turned the visitor down yet this visit.
   const vesselTargetsRef = useRef<() => VesselTarget[]>(() => []);
+  // HD-27: every click on a destination (out in the universe or through the
+  // cockpit glass) goes here, to the same handler as the left nav.
+  const navigateToDestinationRef = useRef<(destination: Destination, source: "universe" | "cockpit_glass") => void>(
+    () => {},
+  );
+  // HD-27: destinations that aren't planets or moons: the Career Gallery's
+  // click sphere, while the gallery isn't open.
+  const careerGalleryPickRef = useRef<THREE.Mesh | null>(null);
+  const destinationObjectsRef = useRef<() => DestinationObject[]>(() => []);
+  const clickablePlanetsRef = useRef<THREE.Object3D[]>([]);
   const mjolnirRejectedRef = useRef(false);
   // Sticky: once the visitor chooses the cockpit, every trip flies from it
   // (it steps aside at destinations with their own interface) until they
@@ -7018,10 +7035,10 @@ export default function ResumeSpace3D({
     cockpitTimersRef.current.push(window.setTimeout(fn, ms));
   };
   const setCockpitScenery = (inside: boolean) => {
-    // From the pilot's seat the ship itself, the memories and the moon
-    // labels would sit in the windshield; they come back on leaving.
+    // From the pilot's seat the ship itself and the moon labels would sit in
+    // the windshield; they come back on leaving. The memories stay (HD-27):
+    // they fly up from the moon's horizon, out through the windshield.
     if (spaceshipRef.current) spaceshipRef.current.visible = !inside;
-    if (moonTravelSignGroupRef.current) moonTravelSignGroupRef.current.visible = !inside;
     if (labelLayerRef.current) labelLayerRef.current.style.visibility = inside ? "hidden" : "";
     if (inside) hideCockpitOrbitLines();
     else restoreCockpitOrbitLines();
@@ -10693,6 +10710,74 @@ export default function ResumeSpace3D({
     ],
   );
 
+  navigateToDestinationRef.current = (destination, source) => {
+    // The moon being orbited: already there.
+    const focused = focusedMoonRef.current;
+    if (
+      destination.targetType === "moon" &&
+      isOrbiting() &&
+      String(focused?.userData?.moonId ?? "") === `moon-${destination.targetId}`
+    ) {
+      return;
+    }
+    if (destination.targetType === "moon") {
+      trackEvent("experience_moon_click", { company: destination.label, company_id: destination.targetId, source });
+    } else {
+      trackEvent("planet_click", { planet_name: destination.label, target: destination.targetId, source });
+    }
+    handleCockpitNavigate(destination.targetId, destination.targetType);
+  };
+  destinationObjectsRef.current = () => {
+    const pick = careerGalleryPickRef.current;
+    const galleryOpen = careerGalleryActiveRef.current || careerGalleryEnteringRef.current || careerGalleryOutsideRef.current;
+    if (!pick || galleryOpen) return [];
+    return [
+      {
+        object: pick,
+        destination: { targetId: CAREER_GALLERY_NAV_ID, targetType: "section", label: CAREER_GALLERY_NAV_LABEL },
+      },
+    ];
+  };
+
+  // HD-27: what's through the cockpit's windshield at a point in the window.
+  // The cockpit's camera is the scene's own (the pilot's seat), drawn over
+  // the whole window, so the point picks as a click outside would. The moon
+  // being orbited isn't offered: the ship is already there.
+  const cockpitGlassRaycaster = useMemo(() => new THREE.Raycaster(), []);
+  const cockpitGlassPointer = useMemo(() => new THREE.Vector2(), []);
+  const destinationThroughGlass = (x: number, y: number) => {
+    const camera = sceneRef.current.camera;
+    const mount = mountRef.current;
+    if (!camera || !mount) return null;
+    const rect = mount.getBoundingClientRect();
+    cockpitGlassPointer.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
+    cockpitGlassRaycaster.setFromCamera(cockpitGlassPointer, camera);
+    const hit = pickDestination(
+      cockpitGlassRaycaster,
+      clickablePlanetsRef.current,
+      destinationObjectsRef.current(),
+      resumeData,
+    );
+    if (!hit) return null;
+    const { destination } = hit;
+    const focused = focusedMoonRef.current;
+    if (
+      destination.targetType === "moon" &&
+      isOrbiting() &&
+      String(focused?.userData?.moonId ?? "") === `moon-${destination.targetId}`
+    ) {
+      return null;
+    }
+    return destination;
+  };
+  const cockpitGlass = {
+    destinationAt: (x: number, y: number) => destinationThroughGlass(x, y)?.label ?? null,
+    goTo: (x: number, y: number) => {
+      const destination = destinationThroughGlass(x, y);
+      if (destination) navigateToDestinationRef.current(destination, "cockpit_glass");
+    },
+  };
+
   const cancelAboutExitIntent = useCallback(() => {
     setAboutExitConfirmIntent(null);
   }, []);
@@ -11206,6 +11291,9 @@ export default function ResumeSpace3D({
       careerGalleryZoomDetachRef.current?.();
       careerGalleryRef.current?.dispose();
       careerGalleryRef.current = null;
+      careerGalleryPickRef.current?.geometry.dispose();
+      (careerGalleryPickRef.current?.material as THREE.Material | undefined)?.dispose();
+      careerGalleryPickRef.current = null;
       careerGalleryShroudRef.current?.dispose();
       careerGalleryShroudRef.current = null;
     },
@@ -15922,6 +16010,59 @@ export default function ResumeSpace3D({
         .addScaledVector(camUp, 10 + Math.random() * 6)
         .addScaledVector(camRight, laneScreen * (8 + Math.random() * 4.5));
       arcControl = arcMid.clone();
+      // HD-27: from the pilot's seat (just above the surface), the outside
+      // view's spawn lands a few units from the camera. In the cockpit each
+      // memory instead rises from the horizon ahead, inside the windshield,
+      // and flies past the pilot, on an arc kept in the camera's own space.
+      const cockpitStage = cockpitStageRef.current;
+      const inCockpit = cockpitStage === "inside" || cockpitStage === "approach";
+      if (inCockpit) {
+        cam.updateMatrixWorld();
+        const camToCenter = cam.position.distanceTo(moonCenter);
+        const horizonDist = Math.sqrt(Math.max(1, camToCenter * camToCenter - moonRadius * moonRadius));
+        // The horizon straight ahead: the view's forward, level with the
+        // surface below, dipped by the horizon's angle.
+        const radialUp = surfaceNormal.subVectors(cam.position, moonCenter).normalize();
+        const level = camForward.clone().addScaledVector(radialUp, -camForward.dot(radialUp));
+        if (level.lengthSq() < 1e-6) level.copy(camRight);
+        level.normalize();
+        const dip = Math.acos(THREE.MathUtils.clamp(moonRadius / camToCenter, -1, 1));
+        const horizonNdcY = cam.position
+          .clone()
+          .addScaledVector(level, Math.cos(dip) * horizonDist)
+          .addScaledVector(radialUp, -Math.sin(dip) * horizonDist)
+          .project(cam).y;
+        // Spread across the windshield by lane, just above the horizon.
+        ndcPick.set(
+          THREE.MathUtils.clamp(laneScreen * 0.42 + (Math.random() - 0.5) * 0.12, -0.62, 0.62),
+          THREE.MathUtils.clamp(horizonNdcY + 0.02 + Math.random() * 0.06, -0.5, 0.8),
+          0.5,
+        );
+        rayDir.copy(ndcPick).unproject(cam).sub(cam.position).normalize();
+        const start = cam.position.clone().addScaledVector(rayDir, horizonDist * 0.9);
+        const startLocal = cam.worldToLocal(start.clone());
+        // Out through the side of the windshield at about eye level, a few
+        // units ahead (just out of the window), so it crosses the glass
+        // toward the pilot instead of climbing out of the top.
+        const side = laneScreen !== 0 ? Math.sign(laneScreen) : Math.random() < 0.5 ? -1 : 1;
+        const perspective = cam as THREE.PerspectiveCamera;
+        const tanHalfV = Math.tan(THREE.MathUtils.degToRad((perspective.fov ?? 45) / 2));
+        const tanHalfH = tanHalfV * (perspective.aspect ?? 16 / 9);
+        const exitDepth = 2.5;
+        const endLocal = new THREE.Vector3(
+          side * exitDepth * tanHalfH * (1.25 + Math.random() * 0.15),
+          exitDepth * tanHalfV * (-0.15 + Math.random() * 0.3),
+          -exitDepth,
+        );
+        const controlLocal = startLocal
+          .clone()
+          .lerp(endLocal, 0.55)
+          .add(new THREE.Vector3(side * 0.6, 0, 0));
+        arcStart = startLocal;
+        arcControl = controlLocal;
+        arcEnd = endLocal;
+        signObject.position.copy(start);
+      }
       const drift = new THREE.Vector3(0, 0, 0);
       const signRecord: MoonTravelSignRecord = {
         object: signObject,
@@ -15934,6 +16075,7 @@ export default function ResumeSpace3D({
         arcStart,
         arcControl,
         arcEnd,
+        cameraSpace: inCockpit,
       };
       moonTravelSignsRef.current.push(signRecord);
       spawnedSinceLastLog += 1;
@@ -16213,17 +16355,32 @@ export default function ResumeSpace3D({
         spriteMat.depthTest = !frontPass;
         spriteMat.depthWrite = false;
         if (record.arcStart && record.arcControl && record.arcEnd) {
-          const inv = 1 - t;
+          // A cockpit memory comes on quickly, then slows as it nears: seen
+          // head-on, an even pace would sit at the horizon most of its life.
+          const tp = record.cameraSpace ? 1 - (1 - t) * (1 - t) : t;
+          const inv = 1 - tp;
           record.object.position
             .copy(record.arcStart)
             .multiplyScalar(inv * inv)
-            .addScaledVector(record.arcControl, 2 * inv * t)
-            .addScaledVector(record.arcEnd, t * t);
-          const approachScale =
-            startScaleMul + (endScaleMul - startScaleMul) * t;
-          record.object.scale
-            .copy(record.baseScale)
-            .multiplyScalar(approachScale);
+            .addScaledVector(record.arcControl, 2 * inv * tp)
+            .addScaledVector(record.arcEnd, tp * tp);
+          if (record.cameraSpace && camTick) {
+            // In the cockpit: sized as a share of the window's width, small
+            // at the horizon and growing as it nears, never filling the glass.
+            camTick.localToWorld(record.object.position);
+            const perspective = camTick as THREE.PerspectiveCamera;
+            const tanHalfH =
+              Math.tan(THREE.MathUtils.degToRad((perspective.fov ?? 45) / 2)) * (perspective.aspect ?? 16 / 9);
+            const share = 0.11 + 0.2 * tp;
+            const width = share * 2 * record.object.position.distanceTo(camTick.position) * tanHalfH;
+            record.object.scale.copy(record.baseScale).multiplyScalar(width / Math.max(record.baseScale.x, 1e-3));
+          } else {
+            const approachScale =
+              startScaleMul + (endScaleMul - startScaleMul) * t;
+            record.object.scale
+              .copy(record.baseScale)
+              .multiplyScalar(approachScale);
+          }
         } else {
           record.object.position.addScaledVector(
             record.velocity,
@@ -16256,7 +16413,9 @@ export default function ResumeSpace3D({
           // Once it reaches the viewer it's done: don't let it linger huge
           // and slow right at the camera until its timer runs out.
           camTick.getWorldDirection(cameraForwardTick);
+          // (A cockpit memory leaves through the side of the glass instead.)
           passedViewer =
+            !record.cameraSpace &&
             t > 0.5 &&
             signFromCamera
               .subVectors(record.object.position, camTick.position)
@@ -17010,6 +17169,7 @@ export default function ResumeSpace3D({
     itemsRef.current = items;
     // clickable planet registry (used for raycasting planet clicks)
     const clickablePlanets: THREE.Object3D[] = [];
+    clickablePlanetsRef.current = clickablePlanets;
 
     // Sun Glow (Procedural Texture)
     const glowTexture = createSunGlowTexture();
@@ -19579,6 +19739,15 @@ export default function ResumeSpace3D({
     );
     careerGalleryLabel.position.set(0, CAREER_GALLERY_RADIUS + 70, 0);
     careerGallery.root.add(careerGalleryLabel);
+    // HD-27: what a click on the gallery hits: one invisible sphere the size
+    // of the shell, not its 320 tiles.
+    const careerGalleryPick = new THREE.Mesh(
+      new THREE.SphereGeometry(CAREER_GALLERY_RADIUS, 24, 16),
+      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
+    );
+    careerGalleryPick.name = "CareerGalleryPick";
+    careerGallery.root.add(careerGalleryPick);
+    careerGalleryPickRef.current = careerGalleryPick;
     scene.add(careerGallery.root);
     careerGalleryRef.current = careerGallery;
     const careerGalleryShroud = new GalleryShroud(
@@ -21326,7 +21495,8 @@ export default function ResumeSpace3D({
       pointer,
       clickablePlanets,
       overlayClickables,
-      handleNavigation,
+      navigateTo: (destination, source) => navigateToDestinationRef.current(destination, source),
+      getDestinationObjects: () => destinationObjectsRef.current(),
       resumeData,
       exitFocusedMoon: exitMoonView,
       vlog,
@@ -27049,6 +27219,7 @@ export default function ResumeSpace3D({
           getHoloBodies={getHoloBodies}
           getShipHeading={getShipHeading}
           viewer={cockpitViewer}
+          glass={cockpitGlass}
           getShip={getCockpitShip}
           techStack={techStack}
           shipLogs={shipLogs}

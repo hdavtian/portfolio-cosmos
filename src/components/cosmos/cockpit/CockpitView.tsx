@@ -286,6 +286,11 @@ interface Props {
   getShipHeading?: () => number;
   /** The viewer on the radar screen: a camera pointed with buttons. */
   viewer?: ViewerProps;
+  /**
+   * HD-27: what's out there through the windshield, at a point in the window
+   * (its name, or null), and sending the ship to it, as a click on it outside.
+   */
+  glass?: { destinationAt: (x: number, y: number) => string | null; goTo: (x: number, y: number) => void };
 }
 
 const CockpitView: React.FC<Props> = ({
@@ -298,6 +303,7 @@ const CockpitView: React.FC<Props> = ({
   getHoloBodies,
   getShipHeading,
   viewer,
+  glass,
   getShip,
   techStack,
   shipLogs,
@@ -324,6 +330,8 @@ const CockpitView: React.FC<Props> = ({
   // The gallery's maximize button: the screen fills the window.
   const [maximized, setMaximized] = useState(false);
   const glitchTimers = useRef<number[]>([]);
+  // HD-27: the destination under the mouse, out through the windshield.
+  const [glassHover, setGlassHover] = useState<{ label: string; x: number; y: number } | null>(null);
   const [hoveredTech, setHoveredTech] = useState<number | null>(null);
   const [lockedTech, setLockedTech] = useState<number | null>(null);
   // The tech screen: the 3D skills lattice, or the list (also with reduced motion).
@@ -953,6 +961,35 @@ const CockpitView: React.FC<Props> = ({
             </MonitorSurface>
           )}
         </div>
+
+        {/* HD-27: the windshield, looking out: a destination seen through it
+            is clicked as it would be outside. Under the hotspots and the HUD. */}
+        {glass && view === "front" && stage === "inside" && !moving && !maximized && !gone && (
+          <div
+            className={`cockpit-glass${glassHover ? " is-over" : ""}`}
+            style={clipToWindow(onScreen(GLASS, at), size.w, size.h)}
+            onPointerMove={(event) => {
+              const label = glass.destinationAt(event.clientX, event.clientY);
+              // The name sits by the mouse, placed within the glass (the
+              // painting's drift moves the glass and its label together).
+              const box = event.currentTarget.getBoundingClientRect();
+              setGlassHover(
+                label ? { label, x: event.clientX - box.left, y: event.clientY - box.top } : null,
+              );
+            }}
+            onPointerLeave={() => setGlassHover(null)}
+            onClick={(event) => {
+              glass.goTo(event.clientX, event.clientY);
+              setGlassHover(null);
+            }}
+          >
+            {glassHover && (
+              <span className="cockpit-glass__label" style={{ left: glassHover.x, top: glassHover.y }} aria-hidden="true">
+                {glassHover.label}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Hotspots, placed in window pixels so their labels keep their size. */}
         {!moving &&
