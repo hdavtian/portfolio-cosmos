@@ -13,10 +13,10 @@ import { attachMoonSurface, type MoonSurfaceController } from "../moonSurface";
  *  - The moons (every company but Stormscape) wear their company skin, and
  *    as they near the hole the scan that revealed it runs over them again;
  *    the real moons stay where they are.
- *  - Every so often Mjolnir comes by and saves some: it flies to the front of
- *    the line, arcs round, and the screenshots near the front follow it like
- *    metal to a magnet; then it speeds off (sometimes right past the camera)
- *    and they pick up speed after it and blur away.
+ *  - Every so often Mjolnir rescues some: it shoots past the camera and
+ *    dives straight into the black hole, then bursts back out of the black
+ *    disk toward the camera with a train of pages following it, specks at
+ *    first, readable as they come, streaming past the camera and gone.
  *
  * A few at a time (capped). Nothing new starts when not active; anything
  * already on its way finishes.
@@ -37,8 +37,14 @@ const MOON_REVEAL_AT = 0.6;
 /** Seconds between rescues (random in this range), and how many it saves. */
 const RESCUE_MIN_S = 32;
 const RESCUE_MAX_S = 55;
-const RESCUE_MIN_SAVED = 3;
-const RESCUE_MAX_SAVED = 7;
+const RESCUE_MIN_SAVED = 6;
+const RESCUE_MAX_SAVED = 10;
+/** Rescue timing (s): the dive in, the beat inside, the way back out. */
+const DIVE_S = 4.5;
+const INSIDE_S = 1.6;
+const OUT_S = 7;
+/** Gap between pages in the train behind it (s along its path). */
+const TRAIN_GAP_S = 0.32;
 
 /** What it needs of Mjolnir. */
 export interface RescueHammer {
@@ -47,6 +53,8 @@ export interface RescueHammer {
   readonly isAway: boolean;
   borrow(at: THREE.Vector3): boolean;
   setBorrowScale(scale: number): void;
+  setBorrowHidden(hidden: boolean): void;
+  teleport(at: THREE.Vector3): void;
   release(): void;
 }
 
@@ -79,8 +87,9 @@ interface Marcher {
   wobble: THREE.Vector3;
   fadeIn: number;
   /** Saved: its place in Mjolnir's train, and its own motion. */
-  slot: number;
-  velocity: THREE.Vector3;
+  /** Saved: its place in the train (seconds behind Mjolnir) and its sideways offset. */
+  delay: number;
+  spread: THREE.Vector3;
   savedFor: number;
   fadeOut: number;
 }
@@ -109,18 +118,17 @@ export class BlackHoleInfall {
   private moons: FallingMoonSource[] = [];
   private hammer: RescueHammer | null = null;
   private untilNext = 0.3;
-  private untilRescue = 26;
+  private untilRescue = 18;
   private loading = false;
   private rescue: {
     time: number;
+    /** Where it starts its dive (beside the camera). */
     entry: THREE.Vector3;
-    front: THREE.Vector3;
+    /** Where it comes back out (just off the black disk), and where it passes the camera. */
+    emerge: THREE.Vector3;
     exit: THREE.Vector3;
-    arcAxis: THREE.Vector3;
-    arcRadius: number;
-    past: boolean;
-    velocity: THREE.Vector3;
-    last: THREE.Vector3;
+    out: boolean;
+    longest: number;
   } | null = null;
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
@@ -258,8 +266,8 @@ export class BlackHoleInfall {
       size: 1,
       wobble: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6),
       fadeIn: 0,
-      slot: 0,
-      velocity: new THREE.Vector3(),
+      delay: 0,
+      spread: new THREE.Vector3(),
       savedFor: 0,
       fadeOut: 1,
     });
@@ -316,15 +324,16 @@ export class BlackHoleInfall {
         m.surface.replay();
       }
     } else if (m.mode === "saved") {
+      // Following Mjolnir out of the black hole, on its path a little behind it.
       m.savedFor += dt;
-      m.holder.position.addScaledVector(m.velocity, dt);
-      // Saved: it keeps its size, and fades once it's well away.
-      if (!this.rescue) m.fadeOut = Math.max(0, m.fadeOut - dt / 1.6);
-      if (m.fadeOut <= 0 || m.savedFor > 20) return false;
+      const r = this.rescue;
+      if (!r || m.savedFor > OUT_S + m.delay + 4) return false;
+      this.outPath(r.time - DIVE_S - INSIDE_S - m.delay, m.holder.position);
+      m.holder.position.addScaledVector(m.spread, THREE.MathUtils.clamp((m.savedFor - m.delay) / OUT_S, 0, 1));
     }
 
     const r = m.holder.position.distanceTo(this.center);
-    if (r < this.shadowRadius * 1.02 || m.age > 140) return false;
+    if ((m.mode === "march" && r < this.shadowRadius * 1.02) || m.age > 140) return false;
 
     // Facing the camera (so a screenshot reads), with a slow wobble; moons tumble.
     m.body.rotation.set(0, 0, 0);
@@ -341,21 +350,21 @@ export class BlackHoleInfall {
 
     // Near the edge: stretched toward the hole, squeezed across, reddened, fading.
     const closeness = this.shadowRadius / r;
-    let stretch = 1 + 3.5 * closeness ** 4;
+    const stretch = 1 + 3.5 * closeness ** 4;
     this.tmp.copy(this.center).sub(m.holder.position).normalize();
     if (m.mode === "saved") {
-      // Streaking after Mjolnir: stretched along its motion instead.
-      const speed = m.velocity.length();
-      if (speed > 1e-3) this.tmp.copy(m.velocity).divideScalar(speed);
-      stretch = 1 + Math.min(6, speed / 400);
+      // Saved: square on to the camera, so they read as they come.
+      m.holder.quaternion.identity();
+      m.holder.scale.setScalar(m.size);
+    } else {
+      const squeeze = 1 / Math.sqrt(stretch);
+      m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
+      m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
     }
-    const squeeze = 1 / Math.sqrt(stretch);
-    m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
-    m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
     const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
     // Saved ones streaking back past the camera blur away rather than fill the view.
     const nearFade =
-      m.mode === "saved" && camera ? THREE.MathUtils.smoothstep(m.holder.position.distanceTo(camera.position), 60, 320) : 1;
+      m.mode === "saved" && camera ? THREE.MathUtils.smoothstep(m.holder.position.distanceTo(camera.position), 25, 140) : 1;
     const redden = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5);
     m.materials.forEach((material, i) => {
       material.opacity = m.fadeIn * fade * m.fadeOut * nearFade;
@@ -366,117 +375,116 @@ export class BlackHoleInfall {
   }
 
   // ── Mjolnir's rescue ──────────────────────────────────────────
+  //
+  // It shoots past the camera and dives straight into the black hole; a
+  // beat later it bursts back out of the black disk toward the camera with
+  // a train of pages behind it, specks at first, readable as they come,
+  // and they stream past the camera and are gone.
 
   private startRescue(camera: THREE.PerspectiveCamera): boolean {
     const hammer = this.hammer;
-    if (!hammer || !hammer.isLoaded || hammer.isAway) return false;
-    // The front of the line: screenshots well on their way, not yet at the edge.
-    const line = this.marchers
-      .filter((m) => m.kind === "shot" && m.mode === "march" && m.progress > 0.12 && m.progress < 0.8)
-      .sort((a, b) => b.progress - a.progress);
-    if (line.length < RESCUE_MIN_SAVED) return false;
-    const saved = line.slice(0, RESCUE_MIN_SAVED + Math.floor(Math.random() * (RESCUE_MAX_SAVED - RESCUE_MIN_SAVED + 1)));
-    const front = saved[0].holder.position.clone().lerp(this.center, 0.05);
-    const entry = this.edgePoint(camera, new THREE.Vector3(), 40, 120);
-    if (!hammer.borrow(entry)) return false;
-    saved.forEach((m, i) => {
-      m.slot = i;
-    });
-    // Out past the camera now and then; otherwise off in a random direction
-    // (not into the black hole).
-    const past = Math.random() < 0.4;
+    const textures = Array.from(this.textures.values());
+    if (!hammer || !hammer.isLoaded || hammer.isAway || textures.length === 0) return false;
     this.cameraBasis(camera);
-    const exit = new THREE.Vector3();
-    if (past) {
-      exit
-        .copy(camera.position)
-        .addScaledVector(this.right, (Math.random() - 0.5) * 60)
-        .addScaledVector(this.up, (Math.random() - 0.5) * 30)
-        .addScaledVector(this.forward, -2500);
-    } else {
-      const away = this.tmp.randomDirection();
-      if (away.dot(this.forward) > 0.2) away.addScaledVector(this.forward, -1.2).normalize();
-      exit.copy(front).addScaledVector(away, 6000);
+    const entry = this.edgePoint(camera, new THREE.Vector3(), 4, 18);
+    if (!hammer.borrow(entry)) return false;
+
+    // Out of the disk on the camera's side, a little off center, and past the
+    // camera to one side (clear of the Falcon).
+    const toCamera = this.tmp.copy(camera.position).sub(this.center).normalize();
+    const emerge = new THREE.Vector3()
+      .copy(this.center)
+      .addScaledVector(toCamera, this.shadowRadius * 1.05)
+      .addScaledVector(this.right, (Math.random() - 0.5) * this.shadowRadius * 0.8)
+      .addScaledVector(this.up, (Math.random() - 0.5) * this.shadowRadius * 0.5);
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const exit = new THREE.Vector3()
+      .copy(camera.position)
+      .addScaledVector(this.right, side * (14 + Math.random() * 22))
+      .addScaledVector(this.up, (Math.random() - 0.5) * 16)
+      .addScaledVector(this.forward, -60);
+
+    const count = RESCUE_MIN_SAVED + Math.floor(Math.random() * (RESCUE_MAX_SAVED - RESCUE_MIN_SAVED + 1));
+    for (let i = 0; i < count; i++) {
+      const made = this.makeShot(textures[Math.floor(Math.random() * textures.length)]);
+      const holder = new THREE.Group();
+      holder.position.copy(emerge);
+      holder.add(made.body);
+      this.group.add(holder);
+      const spread = new THREE.Vector3()
+        .addScaledVector(this.right, (Math.random() - 0.5) * 2)
+        .addScaledVector(this.up, (Math.random() - 0.5) * 1.2)
+        .multiplyScalar(10 + i * 2.5);
+      this.marchers.push({
+        kind: "shot",
+        holder,
+        body: made.body,
+        materials: made.materials,
+        baseColors: made.materials.map((m) => (m as THREE.MeshBasicMaterial).color.clone()),
+        surface: null,
+        replayed: true,
+        mode: "saved",
+        from: emerge.clone(),
+        via: emerge.clone(),
+        duration: 1,
+        age: 0,
+        progress: 0,
+        size: 1,
+        wobble: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6),
+        fadeIn: 1,
+        delay: (i + 1) * TRAIN_GAP_S,
+        spread,
+        savedFor: -(DIVE_S + INSIDE_S),
+        fadeOut: 1,
+      });
     }
-    const toHole = this.tmp2.copy(this.center).sub(front).normalize();
-    const arcAxis = new THREE.Vector3().crossVectors(toHole, this.up).normalize();
-    if (arcAxis.lengthSq() < 1e-6) arcAxis.copy(this.right);
-    this.rescue = {
-      time: 0,
-      entry,
-      front,
-      exit,
-      arcAxis,
-      arcRadius: front.distanceTo(camera.position) * 0.08,
-      past,
-      velocity: new THREE.Vector3(),
-      last: entry.clone(),
-    };
-    for (const m of saved) m.mode = "saved";
-    // Saved ones start from rest (they were barely moving), then follow.
-    for (const m of saved) m.velocity.set(0, 0, 0);
+    this.rescue = { time: 0, entry, emerge, exit, out: false, longest: (count + 1) * TRAIN_GAP_S };
     return true;
   }
 
-  /** Mjolnir's path: in to the front, round it, and off. Returns its point at time t. */
-  private hammerPoint(t: number, out: THREE.Vector3) {
+  /** The way back out, `s` seconds after it emerges: from the disk past the camera, then on. */
+  private outPath(s: number, out: THREE.Vector3) {
     const r = this.rescue!;
-    const IN = 4;
-    const ARC = 3;
-    const OUT = 5;
-    if (t < IN) {
-      const k = THREE.MathUtils.smootherstep(t / IN, 0, 1);
-      const mid = this.tmp.copy(r.entry).lerp(r.front, 0.5).addScaledVector(r.arcAxis, r.arcRadius * 2);
-      return bezier(r.entry, mid, r.front, k, out);
-    }
-    if (t < IN + ARC) {
-      // Round the front of the line, in a loop that turns it back the way it came.
-      const k = (t - IN) / ARC;
-      const toHole = this.tmp2.copy(this.center).sub(r.front).normalize();
-      const angle = k * Math.PI * 1.5;
-      return out
-        .copy(r.front)
-        .addScaledVector(toHole, Math.sin(angle) * r.arcRadius)
-        .addScaledVector(r.arcAxis, (1 - Math.cos(angle)) * r.arcRadius);
-    }
-    const k = Math.min(1, (t - IN - ARC) / OUT);
-    const start = this.tmp2.copy(r.front).addScaledVector(r.arcAxis, r.arcRadius * 2).addScaledVector(
-      this.tmp.copy(this.center).sub(r.front).normalize(),
-      -r.arcRadius,
-    );
-    // Picking up speed all the way out.
-    return out.copy(start).lerp(r.exit, k * k * k);
+    const u = Math.max(0, s) / OUT_S;
+    // Quick out of the hole, easing a little as it nears, then on past at speed.
+    const f = u <= 1 ? 1 - (1 - u) ** 1.7 : 1 + 0.35 * (u - 1);
+    return out.copy(r.emerge).lerp(r.exit, f);
   }
 
   private updateRescue(dt: number, camera: THREE.PerspectiveCamera | null, active: boolean) {
     const r = this.rescue!;
     const hammer = this.hammer;
     r.time += dt;
-    const done = r.time > 12 || !hammer || !hammer.isLoaded;
-    if (done || !active) {
+    const end = DIVE_S + INSIDE_S + OUT_S + r.longest + 3;
+    if (r.time > end || !hammer || !hammer.isLoaded || (!active && r.time < DIVE_S)) {
       hammer?.release();
       this.rescue = null;
       return;
     }
-    const at = this.hammerPoint(r.time, this.tmp.set(0, 0, 0));
-    r.velocity.copy(at).sub(r.last).divideScalar(Math.max(dt, 1e-3));
-    r.last.copy(at);
-    hammer.root.position.copy(at);
-    // Big enough to see from far off (it's only about a ship's length).
-    if (camera) hammer.setBorrowScale(Math.max(1, at.distanceTo(camera.position) / 22));
-
-    // The saved follow it like metal to a magnet: each to its place in a
-    // train behind it, pulled harder as it speeds off.
-    const speed = r.velocity.length();
-    const behind = speed > 1e-3 ? this.tmp2.copy(r.velocity).divideScalar(-speed) : this.tmp2.set(0, 0, 0);
-    const spacing = camera ? Math.max(8, at.distanceTo(camera.position) * 0.035) : 30;
-    const pull = r.time < 4 ? 0.25 : r.time < 7 ? 1.2 : 2.6;
-    for (const m of this.marchers) {
-      if (m.mode !== "saved") continue;
-      const target = this.tmp.copy(at).addScaledVector(behind, spacing * (m.slot + 1));
-      const toTarget = target.sub(m.holder.position);
-      m.velocity.addScaledVector(toTarget, pull * dt).multiplyScalar(Math.exp(-dt * (r.time < 7 ? 1.4 : 0.6)));
+    const at = this.tmp2;
+    let shrink = 1;
+    if (r.time < DIVE_S) {
+      // The dive: speeding up, straight in.
+      const k = (r.time / DIVE_S) ** 2;
+      at.copy(r.entry).lerp(this.center, k);
+      const dist = at.distanceTo(this.center);
+      shrink = 0.25 + 0.75 * THREE.MathUtils.smoothstep(dist, this.shadowRadius, this.shadowRadius * 3);
+      hammer.setBorrowHidden(dist < this.shadowRadius * 1.03);
+    } else if (r.time < DIVE_S + INSIDE_S) {
+      hammer.setBorrowHidden(true);
+      return;
+    } else {
+      if (!r.out) {
+        r.out = true;
+        hammer.teleport(r.emerge);
+        hammer.setBorrowHidden(false);
+      }
+      this.outPath(r.time - DIVE_S - INSIDE_S, at);
+      if (r.time - DIVE_S - INSIDE_S > OUT_S + 1.5) hammer.setBorrowHidden(true);
     }
+    hammer.root.position.copy(at);
+    // Big enough to see from afar (it's only about a ship's length).
+    if (camera) hammer.setBorrowScale(Math.max(1, (at.distanceTo(camera.position) / 24) * shrink));
   }
 
   private remove(index: number) {

@@ -376,6 +376,7 @@ export class MjolnirWanderer {
   private borrowed = false;
   private readonly borrowPrev = new THREE.Vector3();
   private trailScale = 1;
+  private borrowHidden = false;
 
   /** Takes it over, placed at `at` (no trail streaking from where it was). False when it can't come. */
   borrow(at: THREE.Vector3): boolean {
@@ -398,6 +399,19 @@ export class MjolnirWanderer {
     this.trailScale = scale;
   }
 
+  /** While borrowed: out of sight (inside the black hole). */
+  setBorrowHidden(hidden: boolean): void {
+    this.borrowHidden = hidden;
+  }
+
+  /** While borrowed: moved somewhere at once, without a trail streaking there. */
+  teleport(at: THREE.Vector3): void {
+    this.root.position.copy(at);
+    this.borrowPrev.copy(at);
+    this.lastPosition.copy(at);
+    for (const point of this.trailHistory) point.copy(at);
+  }
+
   get isBorrowed(): boolean {
     return this.borrowed;
   }
@@ -406,6 +420,7 @@ export class MjolnirWanderer {
   release(): void {
     if (!this.borrowed) return;
     this.borrowed = false;
+    this.borrowHidden = false;
     this.root.scale.setScalar(1);
     this.trailScale = 1;
     for (const point of this.trailHistory) point.copy(this.root.position);
@@ -462,7 +477,8 @@ export class MjolnirWanderer {
       this.updateGlow(dt);
       this.updateBolts(dt);
       this.updateTrail(dt);
-      this.root.visible = true;
+      this.root.visible = !this.borrowHidden;
+      if (this.borrowHidden) this.trail.visible = false;
       return;
     }
 
