@@ -2269,7 +2269,13 @@ export const useRenderLoop = () => {
                 Math.max((now - (prevTime ?? now)) / 1000, 1 / 120),
             );
             const forwardNorm = THREE.MathUtils.clamp(forwardSpeed / 220, 0, 1.6);
-            const targetIntensity = forwardNorm > 0.02 ? 0.8 + forwardNorm * 3.2 : 0;
+            // HD-28: a scripted burn (holding at the Event Horizon) lights
+            // the engines without the ship going anywhere fast.
+            const engineBoost = (ship.userData.engineBoost as number | undefined) ?? 0;
+            const targetIntensity = Math.max(
+              forwardNorm > 0.02 ? 0.8 + forwardNorm * 3.2 : 0,
+              engineBoost * 4,
+            );
             const ease = 1 - Math.exp(-6 * deltaSeconds);
             engineLight.intensity +=
               (targetIntensity - engineLight.intensity) * ease;
@@ -2291,7 +2297,8 @@ export const useRenderLoop = () => {
               ship,
               engineLight,
               engineLight.intensity / 4,
-              _falconFlare.update(forwardSpeed, _engineForward, deltaSeconds),
+              _falconFlare.update(forwardSpeed, _engineForward, deltaSeconds) +
+                engineBoost * 1500,
               now / 1000,
             );
           }

@@ -598,6 +598,10 @@ const ANOMALIES: AnomalyDef[] = [
   { kind: 2, direction: new THREE.Vector3(-0.25, -0.62, -0.74), distance: 43_000, size: 7_000, tilt: 1, seed: 0.37, colors: "mixed" },
 ];
 
+/** HD-28: the lensing pass is gone this close to the real black hole, full from LENS_FADE_FAR. */
+const LENS_FADE_NEAR = 8000;
+const LENS_FADE_FAR = 14000;
+
 export class UniverseBackdrop {
   readonly group = new THREE.Group();
   private readonly renderer: THREE.WebGLRenderer;
@@ -762,13 +766,16 @@ export class UniverseBackdrop {
     const margin = radius * 6;
     const onScreen =
       inFront && u > -margin && u < 1 + margin && v > -margin && v < 1 + margin && radius > 0.0015;
-    pass.enabled = onScreen;
-    if (!onScreen) return;
+    // HD-28: close to the real black hole the bending warps the ship and
+    // everything near it; it draws its own look there, so the pass fades out.
+    const nearFade = target ? THREE.MathUtils.smoothstep(distance, LENS_FADE_NEAR, LENS_FADE_FAR) : 1;
+    pass.enabled = onScreen && nearFade > 0.01;
+    if (!pass.enabled) return;
     const uniforms = pass.uniforms;
     (uniforms.uCenter.value as THREE.Vector2).set(u, v);
     uniforms.uRadius.value = radius;
     uniforms.uAspect.value = camera.aspect;
-    uniforms.uStrength.value = this.style === "vivid" ? 1 : 0.8;
+    uniforms.uStrength.value = (this.style === "vivid" ? 1 : 0.8) * nearFade;
     // HD-28: the real black hole draws its own photon ring; the pass's ring
     // (made for the far card) is left out.
     uniforms.uRing.value = target ? 0 : 1;

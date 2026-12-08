@@ -195,6 +195,8 @@ import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { setWindshieldScene } from "./cockpit/windshieldView";
 import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_VISUAL_RADIUS, BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
 import { createVortexPass } from "./blackHole/vortexPass"; // HD-28: black hole
+import { HOLD_MAX_BACK, HOLD_MAX_TRIES, holdCycleSeconds, holdPose } from "./blackHole/gravityHold"; // HD-28: black hole
+import { EngineStrain } from "./blackHole/engineStrain"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -218,6 +220,7 @@ import {
   FALCON_SCALE,
   FOLLOW_DISTANCE,
   FOLLOW_HEIGHT,
+  SHIP_MODEL_LENGTH,
   NEAR_DEFAULT,
   NEAR_OVERVIEW,
   PROJ_WANDER_RADIUS,
@@ -7728,6 +7731,253 @@ export default function ResumeSpace3D({
     (currentNavigationTarget ?? "").toLowerCase() === BLACK_HOLE_NAV_ID && navigationDistance !== null
       ? navigationDistance
       : null;
+
+  // HD-28: black hole — holding position, parked like the Career Gallery:
+  // the camera settles slowly behind the Falcon, which faces the black hole
+  // beyond it, slips toward it (a little off line) and swings part way; its
+  // engines rev in growing bursts, running hot (orange and red, lightning,
+  // and at the hottest the air shimmers behind them) until it stops and
+  // climbs back, to a spot near (not exactly) where it was.
+  // About every 32 s (gravityHold.ts). Inside, the cockpit glows red
+  // (gravityWell) and the swing is kept small. Stops the moment
+  // anything else moves the ship (a new trip, manual flight).
+  const [gravityWell, setGravityWell] = useState<"pull" | "burn" | null>(null);
+  const holdShipLogRef = useRef(shipLog);
+  holdShipLogRef.current = shipLog;
+  useEffect(() => {
+    if (!sceneReady) return;
+    const scene = sceneRef.current.scene as THREE.Scene | undefined;
+    if (!scene) return;
+    const strain = new EngineStrain();
+    scene.add(strain.group);
+    // Really hot: the air behind the engines shimmers (the Career Gallery's haze).
+    const composer = composerRef.current;
+    const haze = composer ? createHeatHazePass() : null;
+    if (composer && haze) composer.insertPass(haze, 1);
+    const hazeLeft = new THREE.Vector3();
+    const hazeRight = new THREE.Vector3();
+    const hazeCenter = new THREE.Vector3();
+    let lastFrame = performance.now();
+    const base = new THREE.Vector3();
+    const inward = new THREE.Vector3();
+    const worldUp = new THREE.Vector3();
+    const side = new THREE.Vector3();
+    const written = new THREE.Vector3();
+    const camPos = new THREE.Vector3();
+    const camTarget = new THREE.Vector3();
+    const engineLocal = new THREE.Vector3();
+    const localUp = new THREE.Vector3(0, 1, 0);
+    const baseQuat = new THREE.Quaternion();
+    const turn = new THREE.Quaternion();
+    const tmp = new THREE.Vector3();
+    const basisA = new THREE.Matrix4();
+    const basisB = new THREE.Matrix4();
+    // Each cycle slips from one spot and climbs back to another nearby.
+    const anchorFrom = new THREE.Vector3();
+    const anchorTo = new THREE.Vector3();
+    const drift = new THREE.Vector3();
+    const blendPos = new THREE.Vector3();
+    const blendTarget = new THREE.Vector3();
+    const arrivedQuat = new THREE.Quaternion();
+    let swingWay = 1;
+    let rollWay = 1;
+    let cycle = -1;
+    let cycleStart = 0;
+    let tries = 3;
+    let cameraBlend: { fromPos: THREE.Vector3; fromTarget: THREE.Vector3; startedAt: number } | null = null;
+    let holding = false;
+    let startedAt = 0;
+    let hereSince = 0;
+    let stopped = false;
+    let lastPhase = "";
+    let well: "pull" | "burn" | null = null;
+    let raf = 0;
+    const setWell = (next: "pull" | "burn" | null) => {
+      if (next === well) return;
+      well = next;
+      setGravityWell(next);
+    };
+    const release = (ship: THREE.Object3D | null) => {
+      if (ship) ship.userData.engineBoost = 0;
+      if (haze) haze.enabled = false;
+      strain.update(undefined, 0, 0, 1, 0);
+      holding = false;
+      setWell(null);
+    };
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const now = performance.now();
+      const frameSeconds = Math.min(0.1, (now - lastFrame) / 1000);
+      lastFrame = now;
+      const ship = spaceshipRef.current;
+      const here =
+        blackHoleHereRef.current &&
+        !!ship &&
+        !manualFlightModeRef.current &&
+        !shipCinematicRef.current?.active;
+      if (!here || !ship) {
+        if (holding) release(ship);
+        hereSince = 0;
+        stopped = false;
+        return;
+      }
+      if (stopped) return;
+      if (!holding) {
+        // Let the arrival settle first.
+        if (!hereSince) hereSince = now;
+        if (now - hereSince < 1500) return;
+        base.copy(ship.position);
+        inward.copy(BLACK_HOLE_POSITION).sub(base).normalize();
+        worldUp.set(0, 1, 0).addScaledVector(inward, -inward.y).normalize();
+        side.crossVectors(inward, worldUp).normalize();
+        // Which way the engines are, in the model: from its engine glow sprites.
+        engineLocal.set(0, 0, -1);
+        const sprites = spaceshipEngineLightRef.current?.userData.glowSprites as THREE.Sprite[] | undefined;
+        if (sprites?.length) {
+          engineLocal.set(0, 0, 0);
+          ship.updateMatrixWorld(true);
+          for (const sprite of sprites) engineLocal.add(ship.worldToLocal(sprite.getWorldPosition(tmp)));
+          engineLocal.y = 0;
+          if (engineLocal.lengthSq() < 1e-8) engineLocal.set(0, 0, -1);
+          engineLocal.normalize();
+        }
+        // Basis with the engines toward the black hole, upright (turned half
+        // round below, so the nose faces it).
+        const localSide = tmp.crossVectors(engineLocal, localUp).normalize();
+        basisA.makeBasis(engineLocal, localUp, localSide);
+        basisB.makeBasis(inward, worldUp, side);
+        baseQuat.setFromRotationMatrix(basisB.multiply(basisA.invert()));
+        written.copy(base);
+        startedAt = now;
+        holding = true;
+        lastPhase = "";
+        holdShipLogRef.current("Holding position at the Event Horizon", "nav");
+        // The camera eases from wherever it arrived to just behind the
+        // Falcon (as at the Career Gallery), slowly, so nothing jumps.
+        const controls = sceneRef.current.controls as CameraControls | undefined;
+        cameraBlend = null;
+        if (controls && !insideShipRef.current) {
+          const length = SHIP_MODEL_LENGTH * ship.scale.x;
+          camPos
+            .copy(base)
+            .addScaledVector(inward, -length * 3.4)
+            .addScaledVector(worldUp, length * 1.0);
+          camTarget.copy(base).addScaledVector(inward, length * 4.0);
+          cameraBlend = {
+            fromPos: controls.getPosition(new THREE.Vector3()),
+            fromTarget: controls.getTarget(new THREE.Vector3()),
+            startedAt: now,
+          };
+        }
+        arrivedQuat.copy(ship.quaternion);
+        anchorFrom.copy(base);
+        anchorTo.copy(base);
+        drift.set(0, 0, 0);
+        cycle = -1;
+      }
+      if (ship.position.distanceToSquared(written) > 1e-6) {
+        // Something else moved it: leave it be until the next arrival.
+        stopped = true;
+        release(ship);
+        return;
+      }
+      const length = SHIP_MODEL_LENGTH * ship.scale.x;
+      const inside = insideShipRef.current;
+      if (cycle < 0 || (now - cycleStart) / 1000 >= holdCycleSeconds(tries)) {
+        // A new slip: from where the last climb ended, sliding a little off
+        // line, and back to somewhere near (never far from the parking spot).
+        cycle += 1;
+        cycleStart = cycle === 0 ? now : cycleStart + holdCycleSeconds(tries) * 1000;
+        if (now - cycleStart > 1000) cycleStart = now; // after a long pause (tab hidden)
+        anchorFrom.copy(anchorTo);
+        const r = () => Math.random() * 2 - 1;
+        // How many goes the engines take to catch this time (1–4).
+        tries = 1 + Math.floor(Math.random() * HOLD_MAX_TRIES);
+        // Which way, and how far, the pull turns it this time.
+        swingWay = (Math.random() < 0.5 ? -1 : 1) * (0.35 + 0.65 * Math.random());
+        rollWay = r();
+        drift.copy(side).multiplyScalar(r() * 0.35).addScaledVector(worldUp, r() * 0.15).multiplyScalar(length);
+        anchorTo
+          .copy(anchorFrom)
+          .addScaledVector(side, r() * 0.3 * length)
+          .addScaledVector(worldUp, r() * 0.12 * length)
+          .addScaledVector(inward, r() * 0.2 * length);
+        const maxWander = 0.6 * length;
+        tmp.copy(anchorTo).sub(base);
+        if (tmp.length() > maxWander) anchorTo.copy(base).addScaledVector(tmp.normalize(), maxWander);
+      }
+      const seconds = (now - cycleStart) / 1000;
+      const pose = holdPose(seconds, tries);
+      if (pose.phase === "burn" && lastPhase === "pull") {
+        holdShipLogRef.current("Gravity well: engines to full", "nav");
+      }
+      lastPhase = pose.phase;
+      const slipping = pose.back / HOLD_MAX_BACK;
+      ship.position
+        .copy(anchorFrom)
+        .lerp(anchorTo, pose.out)
+        .addScaledVector(inward, pose.back * length)
+        .addScaledVector(drift, slipping);
+      written.copy(ship.position);
+      // The camera's slow settle behind the Falcon.
+      if (cameraBlend && !inside) {
+        const controls = sceneRef.current.controls as CameraControls | undefined;
+        const k = THREE.MathUtils.smootherstep((now - cameraBlend.startedAt) / 6000, 0, 1);
+        blendPos.copy(cameraBlend.fromPos).lerp(camPos, k);
+        blendTarget.copy(cameraBlend.fromTarget).lerp(camTarget, k);
+        settledViewTargetRef.current = blendTarget.clone();
+        if (controls) {
+          void controls.setLookAt(blendPos.x, blendPos.y, blendPos.z, blendTarget.x, blendTarget.y, blendTarget.z, false);
+        }
+        if (k >= 1) cameraBlend = null;
+      }
+      // The pull swings it a little, a different way each time (the nose
+      // stays on the black hole).
+      const swing = (inside ? 0.12 : 0.25) * pose.swing * swingWay;
+      ship.quaternion.copy(baseQuat);
+      // Always facing the black hole (baseQuat has the engines toward it;
+      // turned half round).
+      ship.quaternion.multiply(turn.setFromAxisAngle(localUp, Math.PI + swing));
+      ship.quaternion.multiply(turn.setFromAxisAngle(engineLocal, (inside ? 0.3 : 1) * pose.roll * rollWay));
+      // Turns from how it arrived into the hold gently, not in one frame.
+      const settle = THREE.MathUtils.smootherstep((now - startedAt) / 2500, 0, 1);
+      if (settle < 1) ship.quaternion.slerpQuaternions(arrivedQuat, ship.quaternion.clone(), settle);
+      // Running hot, the blue gives way so the orange and red show through.
+      ship.userData.engineBoost = pose.burn * (1 - 0.75 * pose.heat);
+      const engineSprites = spaceshipEngineLightRef.current?.userData.glowSprites as THREE.Object3D[] | undefined;
+      strain.update(engineSprites, pose.heat, pose.arcing, length, frameSeconds);
+      const camera = sceneRef.current.camera as THREE.PerspectiveCamera | undefined;
+      const hazeStrength = THREE.MathUtils.smoothstep(pose.heat, 0.45, 0.85);
+      if (haze) {
+        haze.enabled = hazeStrength > 0.01 && !inside && !!camera && !!engineSprites?.length;
+        if (haze.enabled && camera && engineSprites) {
+          hazeCenter.set(0, 0, 0);
+          for (const sprite of engineSprites) hazeCenter.add(sprite.getWorldPosition(tmp));
+          hazeCenter.divideScalar(engineSprites.length);
+          engineSprites[0].getWorldPosition(hazeLeft).project(camera);
+          engineSprites[engineSprites.length - 1].getWorldPosition(hazeRight).project(camera);
+          hazeCenter.project(camera);
+          const width = Math.max(0.05, Math.abs(hazeRight.x - hazeLeft.x) * 0.5, Math.abs(hazeRight.y - hazeLeft.y) * 0.5);
+          const u = haze.uniforms;
+          (u.uCenter.value as THREE.Vector2).set(hazeCenter.x * 0.5 + 0.5, hazeCenter.y * 0.5 + 0.5);
+          (u.uRadius.value as THREE.Vector2).set(width * 0.95, width * 0.95 * camera.aspect * 0.7);
+          u.uStrength.value = hazeStrength * 0.5; // the gallery runs 0.22
+          u.uTime.value = now / 1000;
+        }
+      }
+      setWell(pose.phase === "burn" ? "burn" : "pull");
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (spaceshipRef.current) spaceshipRef.current.userData.engineBoost = 0;
+      strain.dispose();
+      if (composer && haze) {
+        composer.removePass(haze);
+        haze.dispose();
+      }
+    };
+  }, [sceneReady, settledViewTargetRef]);
 
   // Telemetry updates are driven by navigationDistance throttle (250ms)
   // so no separate pulse timer is needed.
@@ -27350,6 +27600,7 @@ export default function ResumeSpace3D({
         <CockpitView
           content={cockpitContent}
           openedForDetails={cockpitForDetails}
+          gravityWell={gravityWell}
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
           onLeave={() => leaveCockpitRef.current?.("user")}

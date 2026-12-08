@@ -2387,3 +2387,41 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   white-space: nowrap;
   pointer-events: none;
 }
+
+// HD-28: holding at the Event Horizon. The black hole pulls: a slow red
+// warning glow at the edges. The engines fight it: the glow flares.
+.cockpit-gravity {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 40, 30, 0.55) 100%);
+  mix-blend-mode: screen;
+  transition: opacity 0.8s ease;
+}
+
+.cockpit--gravity-pull .cockpit-gravity {
+  animation: cockpit-gravity-pulse 2.4s ease-in-out infinite;
+}
+
+.cockpit--gravity-burn .cockpit-gravity {
+  opacity: 1;
+  background: radial-gradient(ellipse at center, rgba(120, 190, 255, 0.08) 20%, rgba(255, 50, 30, 0.7) 100%);
+}
+
+@keyframes cockpit-gravity-pulse {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit--gravity-pull .cockpit-gravity {
+    animation: none;
+    opacity: 0.3;
+  }
+}
