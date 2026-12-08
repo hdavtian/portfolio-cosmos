@@ -7,6 +7,7 @@ import {
   createPointerInteractionHandlers,
 } from "../ResumeSpace3D.interaction";
 import type { VesselTarget } from "../vesselPicking";
+import type { Destination, DestinationObject } from "../destinationPicking";
 
 export const usePointerInteractions = (params: {
   mountRef: RefObject<HTMLDivElement | null>;
@@ -48,7 +49,8 @@ export const usePointerInteractions = (params: {
       pointer: THREE.Vector2;
       clickablePlanets: THREE.Object3D[];
       overlayClickables: THREE.Object3D[];
-      handleNavigation: (target: string) => void | Promise<void>;
+      navigateTo: (destination: Destination, source: "universe") => void;
+      getDestinationObjects?: () => DestinationObject[];
       resumeData: SpaceResume;
       exitFocusedMoon: () => void;
       vlog: (message: string) => void;
@@ -68,7 +70,8 @@ export const usePointerInteractions = (params: {
         pointer: args.pointer,
         clickablePlanets: args.clickablePlanets,
         overlayClickables: args.overlayClickables,
-        handleNavigation: args.handleNavigation,
+        navigateTo: args.navigateTo,
+        getDestinationObjects: args.getDestinationObjects,
         resumeData: args.resumeData,
         exitFocusedMoon: args.exitFocusedMoon,
         vlog: args.vlog,
@@ -76,14 +79,13 @@ export const usePointerInteractions = (params: {
         onStarDestroyerClick: args.onStarDestroyerClick,
         insideShipRef: args.insideShipRef ?? insideShipRef,
         orbitActiveRef,
-        focusedMoonRef,
         getHologramPanelClickables: args.getHologramPanelClickables,
         onHologramPanelPicked: args.onHologramPanelPicked,
         onHologramPanelHover: args.onHologramPanelHover,
         onHologramEmptyClick: args.onHologramEmptyClick,
         getVesselTargets: args.getVesselTargets,
       }),
-    [focusedMoonRef, insideShipRef, mountRef, orbitActiveRef],
+    [insideShipRef, mountRef, orbitActiveRef],
   );
 
   return { buildRotationHandlers, buildPointerHandlers };

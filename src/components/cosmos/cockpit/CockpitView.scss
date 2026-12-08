@@ -2331,3 +2331,29 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
     animation: none;
   }
 }
+
+// HD-27: the windshield, looking out. Clear: the universe behind it answers
+// the mouse (a hand and the destination's name over a planet, moon or
+// station), and a click there flies to it.
+.cockpit-glass {
+  position: absolute;
+
+  &.is-over {
+    cursor: pointer;
+  }
+}
+
+.cockpit-glass__label {
+  position: absolute;
+  transform: translate(14px, 14px);
+  padding: 4px 10px;
+  border: 1px solid rgba(140, 220, 255, 0.45);
+  border-radius: 4px;
+  background: rgba(4, 16, 26, 0.78);
+  color: #bfefff;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}

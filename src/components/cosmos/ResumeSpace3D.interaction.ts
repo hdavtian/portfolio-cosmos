@@ -3,6 +3,7 @@ import type React from "react";
 import * as THREE from "three";
 import { trackEvent } from "../../lib/analytics";
 import { pickVessel, type VesselTarget } from "./vesselPicking";
+import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 
 export const createFocusedMoonRotationHandlers = (deps: {
   mountRef: React.RefObject<HTMLDivElement | null>;
@@ -106,7 +107,10 @@ export const createPointerInteractionHandlers = (deps: {
   pointer: THREE.Vector2;
   clickablePlanets: THREE.Object3D[];
   overlayClickables: THREE.Object3D[];
-  handleNavigation: (target: string) => void | Promise<void>;
+  /** HD-27: sends the ship to a clicked destination, the same as the left nav. */
+  navigateTo: (destination: Destination, source: "universe") => void;
+  /** HD-27: destinations beyond the planets and moons (the Career Gallery). */
+  getDestinationObjects?: () => DestinationObject[];
   resumeData: SpaceResume;
   exitFocusedMoon: () => void;
   vlog: (message: string) => void;
@@ -115,10 +119,8 @@ export const createPointerInteractionHandlers = (deps: {
   /** Callback when the Star Destroyer is clicked */
   onStarDestroyerClick?: () => void;
   insideShipRef?: React.MutableRefObject<boolean>;
-  /** When true, overlay-exit and same-moon clicks are suppressed */
+  /** When true, clicking the moon overlay doesn't leave the moon */
   orbitActiveRef?: React.MutableRefObject<boolean>;
-  /** Currently focused moon while orbiting, if any */
-  focusedMoonRef?: React.MutableRefObject<THREE.Mesh | null>;
   /** Optional 3D hologram panels that can be clicked */
   getHologramPanelClickables?: () => THREE.Object3D[];
   /** Callback when a hologram panel was picked */
@@ -137,7 +139,8 @@ export const createPointerInteractionHandlers = (deps: {
     pointer,
     clickablePlanets,
     overlayClickables,
-    handleNavigation,
+    navigateTo,
+    getDestinationObjects,
     resumeData,
     exitFocusedMoon,
     vlog,
@@ -145,7 +148,6 @@ export const createPointerInteractionHandlers = (deps: {
     onStarDestroyerClick,
     insideShipRef,
     orbitActiveRef,
-    focusedMoonRef,
     getHologramPanelClickables,
     onHologramPanelPicked,
     onHologramPanelHover,
@@ -340,6 +342,15 @@ export const createPointerInteractionHandlers = (deps: {
         hoveredObject = null;
       }
 
+      // HD-27: the Career Gallery (and any other destination object) is
+      // clickable too, so it shows the hand.
+      const extras = getDestinationObjects?.() ?? [];
+      if (extras.length > 0 && pickDestination(raycaster, [], extras, resumeData)) {
+        setHologramHover(null);
+        document.body.style.cursor = "pointer";
+        return;
+      }
+
       // Check Star Destroyer hover (pointer cursor when over it)
       if (starDestroyerRef?.current) {
         const sdHits = raycaster.intersectObject(
@@ -437,80 +448,18 @@ export const createPointerInteractionHandlers = (deps: {
       onHologramEmptyClick();
     }
 
-    const intersects = raycaster.intersectObjects(clickablePlanets, false);
-
-    if (intersects.length > 0) {
-      // Find first object with userData.sectionIndex
-      const hit = intersects.find(
-        (hit) => hit.object.userData.sectionIndex !== undefined,
-      );
-      if (hit && hit.object.userData.sectionIndex !== undefined) {
-        // While orbiting, clicking the currently focused moon should be a no-op.
-        if (orbitActiveRef?.current && focusedMoonRef?.current) {
-          const normalizeId = (value: unknown) =>
-            String(value ?? "")
-              .toLowerCase()
-              .trim()
-              .replace(/\s+/g, "-");
-          const focused = focusedMoonRef.current;
-          const focusedId = normalizeId(
-            focused.userData?.moonId ||
-              focused.userData?.systemId ||
-              focused.userData?.planetName,
-          );
-          const clickedId = normalizeId(
-            hit.object.userData?.moonId ||
-              hit.object.userData?.systemId ||
-              hit.object.userData?.planetName,
-          );
-          if (hit.object === focused || (focusedId && focusedId === clickedId)) {
-            return;
-          }
-        }
-
-        const planetName = hit.object.userData.planetName;
-
-        // Main planets: Fly to them using handleNavigation (same as quick nav)
-        if (
-          planetName === "Experience" ||
-          planetName === "Skills" ||
-          planetName === "Projects" ||
-          planetName === "Portfolio"
-        ) {
-          const pname = planetName.toLowerCase();
-          const target =
-            pname === "experience"
-              ? "experience"
-              : pname === "skills"
-                ? "skills"
-                : pname === "portfolio"
-                  ? "portfolio"
-                  : "projects";
-
-          trackEvent("planet_click", { planet_name: planetName, target });
-          vlog(`🌍 Planet clicked: ${planetName}, flying to ${target}`);
-          handleNavigation(target);
-          return;
-        }
-
-        // A job moon: the same travel + focus as a navigator click. The moon
-        // carries its job's slug (two jobs can share a company name).
-        const moonId = String(hit.object.userData.moonId ?? "");
-        const jobData = moonId
-          ? resumeData.experience.find((job) => `moon-${job.slug}` === moonId)
-          : undefined;
-        if (jobData) {
-          try {
-            trackEvent("experience_moon_click", {
-              company: jobData.company,
-              company_id: jobData.slug,
-            });
-            handleNavigation(`experience-${jobData.slug}`);
-          } catch (e) {
-            // ignore if function not yet defined
-          }
-        }
-      }
+    // HD-27: a planet, beacon, moon or the Career Gallery goes to the same
+    // handler as the left nav, which also opens the destination on arrival.
+    // (Clicking the moon being orbited is a no-op there.)
+    const picked = pickDestination(
+      raycaster,
+      clickablePlanets,
+      getDestinationObjects?.() ?? [],
+      resumeData,
+    );
+    if (picked) {
+      vlog(`🌍 ${picked.destination.label} clicked`);
+      navigateTo(picked.destination, "universe");
     }
   };
 
