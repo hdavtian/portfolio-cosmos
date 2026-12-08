@@ -193,7 +193,8 @@ import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { setWindshieldScene } from "./cockpit/windshieldView";
-import { BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
+import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_VISUAL_RADIUS, BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
+import { createVortexPass } from "./blackHole/vortexPass"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -577,6 +578,9 @@ const SKILLS_LATTICE_WORLD_ANCHOR = new THREE.Vector3(21000, 8600, -18900);
 // Career Gallery: hologram shell of portfolio screenshots. High up in the open
 // (-x) side of the universe, ~28.6k from the sun.
 const CAREER_GALLERY_NAV_ID = "career-gallery";
+// HD-28: the black hole, as a destination.
+const BLACK_HOLE_NAV_ID = "black-hole";
+const BLACK_HOLE_NAV_LABEL = "Event Horizon";
 const CAREER_GALLERY_NAV_LABEL = "Career Gallery";
 const CAREER_GALLERY_WORLD_ANCHOR = new THREE.Vector3(-26600, 6500, 8400);
 // Twice the Skills shell (396). The interior's density comes from its 320
@@ -2125,6 +2129,9 @@ export default function ResumeSpace3D({
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const careerGalleryRef = useRef<CareerGallery | null>(null);
   const blackHoleRef = useRef<BlackHole | null>(null); // HD-28: black hole
+  // HD-28: black hole — distance left on a trip there (null when not heading there).
+  const blackHoleTripDistanceRef = useRef<number | null>(null);
+  const blackHoleAnchorRef = useRef<THREE.Vector3 | null>(BLACK_HOLE_POSITION.clone()); // HD-28: black hole
   const careerGalleryWorldAnchorRef = useRef<THREE.Vector3 | null>(
     CAREER_GALLERY_WORLD_ANCHOR.clone(),
   );
@@ -3184,6 +3191,58 @@ export default function ResumeSpace3D({
         return;
       }
       backdrop.updateLensPass(pass, camera);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      composer.removePass(pass);
+      pass.dispose();
+    };
+  }, [sceneReady]);
+
+  // HD-28: black hole — the trip there, seen as falling into a vortex. Rises
+  // after setting off, fades over the last stretch so the black hole itself
+  // takes over on arrival. Off (no cost) the rest of the time.
+  useEffect(() => {
+    if (!sceneReady) return;
+    const composer = composerRef.current;
+    if (!composer) return;
+    const pass = createVortexPass();
+    composer.insertPass(pass, 2);
+    const projected = new THREE.Vector3();
+    let strength = 0;
+    let last = performance.now();
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const camera = sceneRef.current.camera as THREE.PerspectiveCamera | undefined;
+      const distance = blackHoleTripDistanceRef.current;
+      // Full until the last ~9k units to the holding point, gone on arrival.
+      const target =
+        distance === null
+          ? 0
+          : THREE.MathUtils.smoothstep(distance, 1000, 9000);
+      strength += (target - strength) * (1 - Math.exp(-(target > strength ? 0.9 : 1.6) * dt));
+      if (strength < 0.002 || !camera) {
+        pass.enabled = false;
+        return;
+      }
+      pass.enabled = true;
+      const u = pass.uniforms;
+      u.uStrength.value = strength;
+      u.uTime.value = now / 1000;
+      u.uAspect.value = camera.aspect;
+      // Centered on the black hole when it's ahead, else the middle.
+      projected.copy(BLACK_HOLE_POSITION).project(camera);
+      const ahead = projected.z > -1 && projected.z < 1;
+      const cx = ahead ? THREE.MathUtils.clamp(projected.x * 0.5 + 0.5, 0.25, 0.75) : 0.5;
+      const cy = ahead ? THREE.MathUtils.clamp(projected.y * 0.5 + 0.5, 0.25, 0.75) : 0.5;
+      const center = u.uCenter.value as THREE.Vector2;
+      center.x += (cx - center.x) * (1 - Math.exp(-3 * dt));
+      center.y += (cy - center.y) * (1 - Math.exp(-3 * dt));
     };
     raf = requestAnimationFrame(tick);
     return () => {
@@ -5470,6 +5529,7 @@ export default function ResumeSpace3D({
       portfolio: "Portfolio",
       about: "About",
       home: "Home",
+      [BLACK_HOLE_NAV_ID]: BLACK_HOLE_NAV_LABEL, // HD-28: black hole
     };
     const lowered = targetId.toLowerCase();
     if (known[lowered]) return known[lowered];
@@ -5658,6 +5718,12 @@ export default function ResumeSpace3D({
       label: CAREER_GALLERY_NAV_LABEL,
       type: "section" as const,
       icon: "⬡",
+    },
+    {
+      id: BLACK_HOLE_NAV_ID, // HD-28: black hole
+      label: BLACK_HOLE_NAV_LABEL,
+      type: "section" as const,
+      icon: "◉",
     },
     ...resumeData.experience.map((exp) => ({
       id: exp.slug,
@@ -6893,6 +6959,11 @@ export default function ResumeSpace3D({
           )
           .add(new THREE.Vector3(0, 54, 0));
       }
+      if (targetId === BLACK_HOLE_NAV_ID) {
+        // HD-28: black hole — hold outside the disk, from the side we come from.
+        const hole = blackHoleRef.current;
+        if (hole) return hole.holdingPoint(spaceshipRef.current?.position ?? null);
+      }
       if (targetId === CAREER_GALLERY_NAV_ID) {
         const anchor = CAREER_GALLERY_WORLD_ANCHOR;
         const ship = spaceshipRef.current;
@@ -6955,6 +7026,9 @@ export default function ResumeSpace3D({
           orbitalPortfolioWorldAnchorRef.current ??
           ORBITAL_PORTFOLIO_WORLD_ANCHOR;
         return { center: anchor.clone(), radius: 200 };
+      }
+      if (targetId === BLACK_HOLE_NAV_ID) {
+        return { center: BLACK_HOLE_POSITION.clone(), radius: BLACK_HOLE_VISUAL_RADIUS }; // HD-28: black hole
       }
       if (targetId === CAREER_GALLERY_NAV_ID) {
         return {
@@ -7420,6 +7494,7 @@ export default function ResumeSpace3D({
       [aboutMemorySquareWorldAnchorRef.current, "About", "about"],
       [orbitalPortfolioWorldAnchorRef.current, "Portfolio", "portfolio"],
       [careerGalleryWorldAnchorRef.current, "Career gallery", "career-gallery"],
+      [blackHoleAnchorRef.current, BLACK_HOLE_NAV_LABEL, BLACK_HOLE_NAV_ID], // HD-28: black hole
     ];
     for (const [anchor, label, targetId] of anchors) {
       if (anchor) bodies.push({ id: `${targetId}-anchor`, label, kind: "anchor", x: anchor.x, y: anchor.y, z: anchor.z, targetId, targetType: "section" });
@@ -7558,6 +7633,13 @@ export default function ResumeSpace3D({
         getObject: () => careerGalleryRef.current?.root ?? null,
         available: () => !!careerGalleryRef.current,
       },
+      {
+        id: BLACK_HOLE_NAV_ID, // HD-28: black hole
+        label: BLACK_HOLE_NAV_LABEL,
+        kind: "anchor",
+        getObject: () => blackHoleRef.current?.group ?? null,
+        available: () => !!blackHoleRef.current,
+      },
     );
     for (const body of bodies) {
       if (body === hereBody) continue;
@@ -7627,6 +7709,25 @@ export default function ResumeSpace3D({
     );
     experienceEndViewPendingRef.current = false;
   }, [currentNavigationTarget, navigationDistance, settledViewTargetRef]);
+  // HD-28: black hole — "you're here" once parked at it (the nav shows it
+  // as current, and another trip there is ignored); off on any other trip.
+  const [blackHoleHere, setBlackHoleHere] = useState(false);
+  const blackHoleHereRef = useRef(false);
+  useEffect(() => {
+    const ship = spaceshipRef.current;
+    // (The trip's target is cleared on arrival: not traveling, and parked there.)
+    const here =
+      navigationDistance === null &&
+      !!ship &&
+      ship.position.distanceTo(BLACK_HOLE_POSITION) < BLACK_HOLE_HOLD_DISTANCE + 1500;
+    blackHoleHereRef.current = here;
+    setBlackHoleHere(here);
+  }, [currentNavigationTarget, navigationDistance]);
+  // HD-28: black hole — the vortex reads the trip's distance each frame.
+  blackHoleTripDistanceRef.current =
+    (currentNavigationTarget ?? "").toLowerCase() === BLACK_HOLE_NAV_ID && navigationDistance !== null
+      ? navigationDistance
+      : null;
 
   // Telemetry updates are driven by navigationDistance throttle (250ms)
   // so no separate pulse timer is needed.
@@ -10521,6 +10622,11 @@ export default function ResumeSpace3D({
       skipAboutExitConfirm = false,
     ) => {
       vlog(`🎯 Cockpit nav → ${targetType}: ${targetId}`);
+      // HD-28: black hole — already parked there: nothing to do.
+      if (targetId === BLACK_HOLE_NAV_ID && blackHoleHereRef.current) {
+        vlog("🕳️ Already holding at the Event Horizon");
+        return;
+      }
 
       if (!skipAboutExitConfirm) {
         const aboutJourney = aboutJourneyRef.current;
@@ -10741,13 +10847,22 @@ export default function ResumeSpace3D({
   destinationObjectsRef.current = () => {
     const pick = careerGalleryPickRef.current;
     const galleryOpen = careerGalleryActiveRef.current || careerGalleryEnteringRef.current || careerGalleryOutsideRef.current;
-    if (!pick || galleryOpen) return [];
-    return [
-      {
+    const objects: DestinationObject[] = [];
+    if (pick && !galleryOpen) {
+      objects.push({
         object: pick,
         destination: { targetId: CAREER_GALLERY_NAV_ID, targetType: "section", label: CAREER_GALLERY_NAV_LABEL },
-      },
-    ];
+      });
+    }
+    // HD-28: black hole.
+    const hole = blackHoleRef.current;
+    if (hole) {
+      objects.push({
+        object: hole.pickTarget,
+        destination: { targetId: BLACK_HOLE_NAV_ID, targetType: "section", label: BLACK_HOLE_NAV_LABEL },
+      });
+    }
+    return objects;
   };
 
   // HD-27: what's through the cockpit's windshield at a point in the window.
@@ -22382,7 +22497,9 @@ export default function ResumeSpace3D({
           return fallback || null;
         })()
       : null;
-  const navCurrentTargetResolved = aboutNavHereActive
+  const navCurrentTargetResolved = blackHoleHere
+    ? BLACK_HOLE_NAV_ID // HD-28: black hole
+    : aboutNavHereActive
     ? ABOUT_MEMORY_SQUARE_NAV_ID
     : portfolioNavHereActive
       ? "portfolio"
@@ -24169,6 +24286,7 @@ export default function ResumeSpace3D({
             aboutAnchorRef={aboutMemorySquareWorldAnchorRef}
             portfolioAnchorRef={orbitalPortfolioWorldAnchorRef}
             careerGalleryAnchorRef={careerGalleryWorldAnchorRef}
+            blackHoleAnchorRef={blackHoleAnchorRef}
             currentNavigationTarget={currentNavigationTarget}
             onNavigateToTarget={handleCockpitNavigate}
             onCoordinatePing={(message) => shipLog(message, "info")}

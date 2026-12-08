@@ -26,6 +26,12 @@ export const BLACK_HOLE_SHADOW_RADIUS = 650;
 const DISK_INNER = BLACK_HOLE_SHADOW_RADIUS * 1.3;
 const DISK_OUTER = BLACK_HOLE_SHADOW_RADIUS * 4.6;
 const HALO_SIZE = BLACK_HOLE_SHADOW_RADIUS * 3.2;
+/** How far from the center the Falcon holds (outside the disk). */
+export const BLACK_HOLE_HOLD_DISTANCE = BLACK_HOLE_SHADOW_RADIUS * 7;
+/** Visual extent for framing it (the disk's outer edge). */
+export const BLACK_HOLE_VISUAL_RADIUS = BLACK_HOLE_SHADOW_RADIUS * 4.6;
+/** How far above the disk's plane the Falcon holds (degrees). */
+const HOLD_ELEVATION_DEG = 11;
 /** Angle between the disk's plane and the line of sight from the sun (degrees). */
 const DISK_VIEW_TILT = 16;
 
@@ -161,6 +167,8 @@ export class BlackHole {
   private readonly shadow: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   private readonly disk: THREE.Mesh<THREE.RingGeometry, THREE.ShaderMaterial>;
   private readonly halo: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  /** An invisible sphere for clicks (the shadow and the disk's bright inner part). */
+  readonly pickTarget: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
 
   constructor() {
     this.group.name = "black-hole";
@@ -225,10 +233,34 @@ export class BlackHole {
       this.halo.updateMatrixWorld();
     };
     this.group.add(this.halo);
+
+    this.pickTarget = new THREE.Mesh(
+      new THREE.SphereGeometry(BLACK_HOLE_SHADOW_RADIUS * 2.6, 24, 16),
+      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
+    );
+    this.pickTarget.name = "black-hole-pick";
+    this.group.add(this.pickTarget);
+  }
+
+  /**
+   * Where the Falcon holds, seen from the direction it comes from: outside
+   * the disk, a little above its plane.
+   */
+  holdingPoint(from: THREE.Vector3 | null, out = new THREE.Vector3()): THREE.Vector3 {
+    const outward = from ? from.clone().sub(this.position) : new THREE.Vector3(0, 0, 1);
+    // Mostly in the disk's plane, lifted a little above it.
+    outward.addScaledVector(this.diskNormal, -outward.dot(this.diskNormal));
+    if (outward.lengthSq() < 1e-6) outward.set(1, 0, 0).addScaledVector(this.diskNormal, -this.diskNormal.x);
+    outward.normalize();
+    const lift = THREE.MathUtils.degToRad(HOLD_ELEVATION_DEG);
+    outward.multiplyScalar(Math.cos(lift)).addScaledVector(this.diskNormal, Math.sin(lift)).normalize();
+    return out.copy(this.position).addScaledVector(outward, BLACK_HOLE_HOLD_DISTANCE);
   }
 
   dispose(): void {
     this.group.removeFromParent();
+    this.pickTarget.geometry.dispose();
+    this.pickTarget.material.dispose();
     this.shadow.geometry.dispose();
     this.shadow.material.dispose();
     this.disk.geometry.dispose();

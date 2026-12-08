@@ -16,6 +16,8 @@ type Props = {
   aboutAnchorRef: React.MutableRefObject<THREE.Vector3 | null>;
   portfolioAnchorRef: React.MutableRefObject<THREE.Vector3 | null>;
   careerGalleryAnchorRef?: React.MutableRefObject<THREE.Vector3 | null>;
+  /** HD-28: the black hole. */
+  blackHoleAnchorRef?: React.MutableRefObject<THREE.Vector3 | null>;
   currentNavigationTarget: string | null;
   onNavigateToTarget: (targetId: string, targetType: "section" | "moon") => void;
   onCoordinatePing?: (message: string) => void;
@@ -141,6 +143,7 @@ const CosmicMiniMap3D: React.FC<Props> = ({
   aboutAnchorRef,
   portfolioAnchorRef,
   careerGalleryAnchorRef,
+  blackHoleAnchorRef,
   currentNavigationTarget,
   onNavigateToTarget,
   onCoordinatePing,
@@ -498,6 +501,17 @@ const CosmicMiniMap3D: React.FC<Props> = ({
           });
         }
 
+        if (blackHoleAnchorRef?.current) {
+          entities.push({
+            id: "black-hole-anchor",
+            label: "Event Horizon",
+            kind: "anchor",
+            world: blackHoleAnchorRef.current.clone(),
+            targetId: "black-hole",
+            targetType: "section",
+          });
+        }
+
         const idMap = new Map<string, { x: number; y: number; ent: DrawEntity }>();
         hoverTargetsRef.current = [];
         clickTargetsRef.current = [];
@@ -664,6 +678,7 @@ const CosmicMiniMap3D: React.FC<Props> = ({
     aboutAnchorRef,
     portfolioAnchorRef,
     careerGalleryAnchorRef,
+    blackHoleAnchorRef,
   ]);
 
   if (!visible) return null;

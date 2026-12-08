@@ -500,6 +500,7 @@ const lensShader = {
     uRadius: { value: 0.05 },
     uAspect: { value: 1 },
     uStrength: { value: 0 },
+    uRing: { value: 1 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -514,6 +515,7 @@ const lensShader = {
     uniform float uRadius;
     uniform float uAspect;
     uniform float uStrength;
+    uniform float uRing;
     varying vec2 vUv;
     void main() {
       vec2 d = vUv - uCenter;
@@ -533,7 +535,7 @@ const lensShader = {
       vec4 color = texture2D(tDiffuse, vUv + offset);
       // Einstein ring: a thin brightening just outside the shadow.
       float ring = exp(-pow((r - uRadius * 1.35) / (uRadius * 0.08), 2.0));
-      color.rgb += color.rgb * ring * 0.9 * uStrength + vec3(0.06, 0.05, 0.04) * ring * uStrength;
+      color.rgb += (color.rgb * ring * 0.9 * uStrength + vec3(0.06, 0.05, 0.04) * ring * uStrength) * uRing;
       gl_FragColor = color;
     }
   `,
@@ -767,6 +769,9 @@ export class UniverseBackdrop {
     uniforms.uRadius.value = radius;
     uniforms.uAspect.value = camera.aspect;
     uniforms.uStrength.value = this.style === "vivid" ? 1 : 0.8;
+    // HD-28: the real black hole draws its own photon ring; the pass's ring
+    // (made for the far card) is left out.
+    uniforms.uRing.value = target ? 0 : 1;
   }
 
   /**
