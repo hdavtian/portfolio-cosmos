@@ -193,10 +193,11 @@ import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { setWindshieldScene } from "./cockpit/windshieldView";
-import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_VISUAL_RADIUS, BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
+import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS, BLACK_HOLE_VISUAL_RADIUS, BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
 import { createVortexPass } from "./blackHole/vortexPass"; // HD-28: black hole
 import { HOLD_MAX_BACK, HOLD_MAX_TRIES, holdCycleSeconds, holdPose } from "./blackHole/gravityHold"; // HD-28: black hole
 import { EngineStrain } from "./blackHole/engineStrain"; // HD-28: black hole
+import { BlackHoleInfall } from "./blackHole/infall"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -7737,11 +7738,14 @@ export default function ResumeSpace3D({
   // beyond it, slips toward it (a little off line) and swings part way; its
   // engines rev in growing bursts, running hot (orange and red, lightning,
   // and at the hottest the air shimmers behind them) until it stops and
-  // climbs back, to a spot near (not exactly) where it was.
+  // climbs back, to a spot near (not exactly) where it was. Meanwhile
+  // screenshots and copies of the job moons fall in (infall.ts).
   // About every 32 s (gravityHold.ts). Inside, the cockpit glows red
   // (gravityWell) and the swing is kept small. Stops the moment
   // anything else moves the ship (a new trip, manual flight).
   const [gravityWell, setGravityWell] = useState<"pull" | "burn" | null>(null);
+  const portfolioCoresRef = useRef(portfolioCores);
+  portfolioCoresRef.current = portfolioCores;
   const holdShipLogRef = useRef(shipLog);
   holdShipLogRef.current = shipLog;
   useEffect(() => {
@@ -7750,6 +7754,10 @@ export default function ResumeSpace3D({
     if (!scene) return;
     const strain = new EngineStrain();
     scene.add(strain.group);
+    // Screenshots and copies of the job moons, falling in while we hold.
+    const infall = new BlackHoleInfall(BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS);
+    scene.add(infall.group);
+    let infallSourced = false;
     // Really hot: the air behind the engines shimmers (the Career Gallery's haze).
     const composer = composerRef.current;
     const haze = composer ? createHeatHazePass() : null;
@@ -7809,6 +7817,19 @@ export default function ResumeSpace3D({
       const now = performance.now();
       const frameSeconds = Math.min(0.1, (now - lastFrame) / 1000);
       lastFrame = now;
+      const infallActive = holding && blackHoleHereRef.current;
+      if (infallActive && !infallSourced) {
+        infallSourced = true;
+        const moons: THREE.Mesh[] = [];
+        scene.traverse((object) => {
+          if ((object as THREE.Mesh).isMesh && object.userData.moonId) moons.push(object as THREE.Mesh);
+        });
+        infall.setSources(
+          collectPortfolioGalleryItems(portfolioCoresRef.current).map((item) => item.url),
+          moons,
+        );
+      }
+      infall.update(frameSeconds, infallActive, (sceneRef.current.camera as THREE.Camera | undefined) ?? null);
       const ship = spaceshipRef.current;
       const here =
         blackHoleHereRef.current &&
@@ -7972,6 +7993,7 @@ export default function ResumeSpace3D({
       cancelAnimationFrame(raf);
       if (spaceshipRef.current) spaceshipRef.current.userData.engineBoost = 0;
       strain.dispose();
+      infall.dispose();
       if (composer && haze) {
         composer.removePass(haze);
         haze.dispose();
