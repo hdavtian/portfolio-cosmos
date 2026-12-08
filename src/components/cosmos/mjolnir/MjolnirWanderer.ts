@@ -312,7 +312,7 @@ export class MjolnirWanderer {
    */
   setAway(away: boolean): void {
     // Called every frame: it only acts when something has to change.
-    if (!this.loaded) return;
+    if (!this.loaded || this.borrowed) return;
     if (away) {
       if (this.state === "gone" || this.leaving) return;
       if (!this.root.visible) {
@@ -371,6 +371,50 @@ export class MjolnirWanderer {
 
   private forceShot = false;
 
+  // HD-28: lent out (the black hole's rescues): someone else moves it; it
+  // only faces its motion, spins, glows and trails.
+  private borrowed = false;
+  private readonly borrowPrev = new THREE.Vector3();
+  private trailScale = 1;
+
+  /** Takes it over, placed at `at` (no trail streaking from where it was). False when it can't come. */
+  borrow(at: THREE.Vector3): boolean {
+    if (!this.loaded || this.isAway || this.borrowed) return false;
+    this.borrowed = true;
+    this.called = false;
+    this.toFalcon = false;
+    this.root.position.copy(at);
+    this.borrowPrev.copy(at);
+    this.lastPosition.copy(at);
+    for (const point of this.trailHistory) point.copy(at);
+    this.placed = true;
+    this.root.visible = true;
+    return true;
+  }
+
+  /** While borrowed: how big it is (and its trail), so it can be seen from far off. */
+  setBorrowScale(scale: number): void {
+    this.root.scale.setScalar(scale);
+    this.trailScale = scale;
+  }
+
+  get isBorrowed(): boolean {
+    return this.borrowed;
+  }
+
+  /** Hands it back: it roams on from wherever it was left. */
+  release(): void {
+    if (!this.borrowed) return;
+    this.borrowed = false;
+    this.root.scale.setScalar(1);
+    this.trailScale = 1;
+    for (const point of this.trailHistory) point.copy(this.root.position);
+    this.speed = 0;
+    this.target = null;
+    this.state = "idle";
+    this.stateTime = 0;
+  }
+
   /** Someone tried to lift it. It shrugs them off. */
   lift(): string {
     this.refusal = 1;
@@ -379,6 +423,7 @@ export class MjolnirWanderer {
 
   /** What it's doing, for the ship's log. */
   describe(): string {
+    if (this.borrowed) return "Rescuing screenshots at the Event Horizon";
     const where = this.toFalcon ? "the Falcon" : (this.target?.name ?? "deep space");
     switch (this.state) {
       case "cruise":
@@ -405,6 +450,21 @@ export class MjolnirWanderer {
     if (this.state === "gone" && this.placed) return;
     if (!this.placed) this.placeAtStart(falcon);
     const reduced = this.hooks.reducedMotion?.() ?? false;
+
+    if (this.borrowed) {
+      // Moved by whoever borrowed it: face the motion, spin, glow, trail.
+      this.lastPosition.copy(this.borrowPrev);
+      const moved = this.tmp.subVectors(this.root.position, this.lastPosition).length();
+      this.measuredSpeed = THREE.MathUtils.lerp(this.measuredSpeed, moved / dt, 1 - Math.exp(-dt * 6));
+      this.speed = Math.min(CRUISE, this.measuredSpeed);
+      this.orient(dt, reduced);
+      this.borrowPrev.copy(this.root.position);
+      this.updateGlow(dt);
+      this.updateBolts(dt);
+      this.updateTrail(dt);
+      this.root.visible = true;
+      return;
+    }
 
     this.stateTime += dt;
     this.carryWithFalcon(falcon);
@@ -811,7 +871,7 @@ export class MjolnirWanderer {
       const side = cameraPosition ? this.tmp2.subVectors(cameraPosition, point).cross(tangent) : this.tmp2.crossVectors(tangent, UP);
       if (side.lengthSq() < 1e-8) side.set(1, 0, 0);
       const fade = 1 - i / (TRAIL_POINTS - 1);
-      side.normalize().multiplyScalar(TRAIL_WIDTH * 0.5 * (0.35 + 0.9 * (1 - fade)));
+      side.normalize().multiplyScalar(TRAIL_WIDTH * this.trailScale * 0.5 * (0.35 + 0.9 * (1 - fade)));
       const v = i * 6;
       this.trailPositions[v] = point.x + side.x;
       this.trailPositions[v + 1] = point.y + side.y;

@@ -197,7 +197,7 @@ import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS
 import { createVortexPass } from "./blackHole/vortexPass"; // HD-28: black hole
 import { HOLD_MAX_BACK, HOLD_MAX_TRIES, holdCycleSeconds, holdPose } from "./blackHole/gravityHold"; // HD-28: black hole
 import { EngineStrain } from "./blackHole/engineStrain"; // HD-28: black hole
-import { BlackHoleInfall } from "./blackHole/infall"; // HD-28: black hole
+import { BlackHoleInfall, type FallingMoonSource } from "./blackHole/infall"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -7820,16 +7820,25 @@ export default function ResumeSpace3D({
       const infallActive = holding && blackHoleHereRef.current;
       if (infallActive && !infallSourced) {
         infallSourced = true;
-        const moons: THREE.Mesh[] = [];
+        // The job moons with their company skins, all but Stormscape's.
+        const moons: FallingMoonSource[] = [];
         scene.traverse((object) => {
-          if ((object as THREE.Mesh).isMesh && object.userData.moonId) moons.push(object as THREE.Mesh);
+          const data = object.userData;
+          if (!(object as THREE.Mesh).isMesh || !data.moonId || !data.moonSurfaceCanvas) return;
+          if (String(data.moonId).toLowerCase().includes("stormscape")) return;
+          moons.push({ mesh: object as THREE.Mesh, canvas: data.moonSurfaceCanvas, color: data.moonSurfaceColor });
         });
         infall.setSources(
           collectPortfolioGalleryItems(portfolioCoresRef.current).map((item) => item.url),
           moons,
+          mjolnirRef.current,
         );
       }
-      infall.update(frameSeconds, infallActive, (sceneRef.current.camera as THREE.Camera | undefined) ?? null);
+      infall.update(
+        frameSeconds,
+        infallActive,
+        (sceneRef.current.camera as THREE.PerspectiveCamera | undefined) ?? null,
+      );
       const ship = spaceshipRef.current;
       const here =
         blackHoleHereRef.current &&
@@ -18364,6 +18373,9 @@ export default function ResumeSpace3D({
           color: surfaceColor,
           terrainUrl: baseTextureUrl,
         }).then((canvas) => {
+          // HD-28: the black hole's falling copies re-reveal this skin.
+          moonMesh.userData.moonSurfaceCanvas = canvas;
+          moonMesh.userData.moonSurfaceColor = surfaceColor;
           moonMesh.userData.moonSurface = attachMoonSurface(moonMesh, canvas, surfaceColor, {
             isMainCamera: (camera) => camera === sceneRef.current.camera,
             // The nav names a moon target by its job slug while flying
