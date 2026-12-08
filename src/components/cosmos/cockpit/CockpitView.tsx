@@ -804,10 +804,15 @@ const CockpitView: React.FC<Props> = ({
   // windshieldView.ts). The mouse drift is left out: the space outside the
   // glass stays put. Leaving, it goes back to filling the window.
   const front = placement("front", size.w, size.h);
-  const sceneMove = stage === "leaving" || gone ? null : windshieldMove(front, at);
-  const sceneTransform = sceneMove
-    ? `translate(${sceneMove.offsetX}px, ${sceneMove.offsetY}px) scale(${sceneMove.scale})`
-    : "";
+  // Back to the front view it animates back to no move, with the painting;
+  // only leaving the cockpit drops it at once.
+  const leavingCockpit = stage === "leaving" || gone;
+  const sceneMove = leavingCockpit ? null : windshieldMove(front, at);
+  const sceneTransform = leavingCockpit
+    ? ""
+    : sceneMove
+      ? `translate(${sceneMove.offsetX}px, ${sceneMove.offsetY}px) scale(${sceneMove.scale})`
+      : "translate(0px, 0px) scale(1)";
   useLayoutEffect(() => {
     const scene = getWindshieldScene();
     if (!scene) return;
