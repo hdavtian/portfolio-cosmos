@@ -192,6 +192,7 @@ import CockpitTargeting from "./cockpit/CockpitTargeting";
 import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
+import { getWindshieldView } from "./cockpit/windshieldView";
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -7065,6 +7066,41 @@ export default function ResumeSpace3D({
     });
     cockpitOrbitLinesRef.current = null;
   };
+  // HD-27: turned to a wall (or zoomed into a screen), the windshield is off
+  // to one side and scaled; the view through it moves and scales with it, so
+  // the ship's heading stays in the middle of the glass instead of the scene
+  // beside it showing (which looked like flying sideways). The camera itself
+  // doesn't move: its view is offset, as a window onto a larger picture.
+  const windshieldViewKeyRef = useRef("");
+  const followWindshield = (cam: THREE.Camera) => {
+    const perspective = cam as THREE.PerspectiveCamera;
+    if (!perspective.isPerspectiveCamera) return;
+    const view = getWindshieldView();
+    const mount = mountRef.current;
+    const width = mount?.clientWidth || window.innerWidth;
+    const height = mount?.clientHeight || window.innerHeight;
+    if (!view) {
+      if (windshieldViewKeyRef.current) releaseWindshieldView(perspective);
+      return;
+    }
+    const key = `${width}x${height} ${view.scale.toFixed(5)} ${view.offsetX.toFixed(2)} ${view.offsetY.toFixed(2)}`;
+    if (key === windshieldViewKeyRef.current) return;
+    windshieldViewKeyRef.current = key;
+    // The window shows this part of the front view's picture.
+    perspective.setViewOffset(
+      width,
+      height,
+      -view.offsetX / view.scale,
+      -view.offsetY / view.scale,
+      width / view.scale,
+      height / view.scale,
+    );
+  };
+  const releaseWindshieldView = (cam?: THREE.Camera | null) => {
+    windshieldViewKeyRef.current = "";
+    const perspective = (cam ?? sceneRef.current.camera) as THREE.PerspectiveCamera | undefined;
+    if (perspective?.isPerspectiveCamera && perspective.view?.enabled) perspective.clearViewOffset();
+  };
   enterCockpitRef.current = (source = "details") => {
     // "See details" opens it at any moon; the button and the sticky
     // preference anywhere the cockpit is allowed.
@@ -7207,6 +7243,7 @@ export default function ResumeSpace3D({
       cam.lookAt(target);
       lastShipPosition.copy(shipPosition);
       cam.updateMatrixWorld();
+      followWindshield(cam);
       const controls = sceneRef.current.controls;
       if (controls) {
         controls.setLookAt(cam.position.x, cam.position.y, cam.position.z, target.x, target.y, target.z, false);
@@ -7240,6 +7277,7 @@ export default function ResumeSpace3D({
       // curtain covers the cut), bring back the memories and labels, and
       // leave the ship's visibility to the destination.
       cockpitFrameRef.current = null;
+      releaseWindshieldView();
       cockpitCameraRef.current = null;
       const controls = sceneRef.current.controls;
       if (controls && !controls.enabled) controls.enabled = true;
@@ -7261,6 +7299,7 @@ export default function ResumeSpace3D({
       // Behind the black, hand the camera back: in orbit, straight to the
       // orbit camera's pose (no sweep); traveling, to the usual chase view.
       cockpitFrameRef.current = null;
+      releaseWindshieldView();
       if (isOrbiting()) {
         cockpitCameraRef.current = (instruction, cam, controls) => {
           const p = instruction.cameraPosition;
@@ -16017,37 +16056,43 @@ export default function ResumeSpace3D({
       const cockpitStage = cockpitStageRef.current;
       const inCockpit = cockpitStage === "inside" || cockpitStage === "approach";
       if (inCockpit) {
-        cam.updateMatrixWorld();
-        const camToCenter = cam.position.distanceTo(moonCenter);
+        // Placed in the straight-ahead view: turned to a wall, the camera's
+        // view is offset to follow the windshield (followWindshield).
+        let view = cam as THREE.PerspectiveCamera;
+        if (view.isPerspectiveCamera && view.view?.enabled) {
+          view = view.clone();
+          view.clearViewOffset();
+        }
+        view.updateMatrixWorld();
+        const camToCenter = view.position.distanceTo(moonCenter);
         const horizonDist = Math.sqrt(Math.max(1, camToCenter * camToCenter - moonRadius * moonRadius));
         // The horizon straight ahead: the view's forward, level with the
         // surface below, dipped by the horizon's angle.
-        const radialUp = surfaceNormal.subVectors(cam.position, moonCenter).normalize();
+        const radialUp = surfaceNormal.subVectors(view.position, moonCenter).normalize();
         const level = camForward.clone().addScaledVector(radialUp, -camForward.dot(radialUp));
         if (level.lengthSq() < 1e-6) level.copy(camRight);
         level.normalize();
         const dip = Math.acos(THREE.MathUtils.clamp(moonRadius / camToCenter, -1, 1));
-        const horizonNdcY = cam.position
+        const horizonNdcY = view.position
           .clone()
           .addScaledVector(level, Math.cos(dip) * horizonDist)
           .addScaledVector(radialUp, -Math.sin(dip) * horizonDist)
-          .project(cam).y;
+          .project(view).y;
         // Spread across the windshield by lane, just above the horizon.
         ndcPick.set(
           THREE.MathUtils.clamp(laneScreen * 0.42 + (Math.random() - 0.5) * 0.12, -0.62, 0.62),
           THREE.MathUtils.clamp(horizonNdcY + 0.02 + Math.random() * 0.06, -0.5, 0.8),
           0.5,
         );
-        rayDir.copy(ndcPick).unproject(cam).sub(cam.position).normalize();
-        const start = cam.position.clone().addScaledVector(rayDir, horizonDist * 0.9);
-        const startLocal = cam.worldToLocal(start.clone());
+        rayDir.copy(ndcPick).unproject(view).sub(view.position).normalize();
+        const start = view.position.clone().addScaledVector(rayDir, horizonDist * 0.9);
+        const startLocal = view.worldToLocal(start.clone());
         // Out through the side of the windshield at about eye level, a few
         // units ahead (just out of the window), so it crosses the glass
         // toward the pilot instead of climbing out of the top.
         const side = laneScreen !== 0 ? Math.sign(laneScreen) : Math.random() < 0.5 ? -1 : 1;
-        const perspective = cam as THREE.PerspectiveCamera;
-        const tanHalfV = Math.tan(THREE.MathUtils.degToRad((perspective.fov ?? 45) / 2));
-        const tanHalfH = tanHalfV * (perspective.aspect ?? 16 / 9);
+        const tanHalfV = Math.tan(THREE.MathUtils.degToRad((view.fov ?? 45) / 2));
+        const tanHalfH = tanHalfV * (view.aspect ?? 16 / 9);
         const exitDepth = 2.5;
         const endLocal = new THREE.Vector3(
           side * exitDepth * tanHalfH * (1.25 + Math.random() * 0.15),
