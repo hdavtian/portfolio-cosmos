@@ -196,6 +196,14 @@ const between = (min: number, max: number) => min + Math.random() * (max - min);
 const EDGE_ZONE = 0.14;
 const PAN_MS = 1250;
 const ZOOM_MS = 1100;
+// HD-27: how long the cockpit looks out of the windshield, opened for a
+// moon's details, before turning to the ship's computer.
+const DETAILS_TURN_DELAY_MS = 1400;
+// Arriving at a job moon in the cockpit: longer, to take in the arrival.
+const ARRIVAL_TURN_DELAY_MS = 2600;
+// HD-27: how long the navicomputer's screen stays up after a course is
+// engaged, before the view steps back to the right wall.
+const ENGAGE_STEP_BACK_MS = 600;
 // How long past a move's set time the painting may still be moving before
 // the move counts as over anyway.
 const SETTLE_BACKSTOP_MS = 700;
@@ -260,6 +268,12 @@ const onScreen = (rect: Rect, at: { k: number; tx: number; ty: number }) => ({
 interface Props {
   /** The moon's details for the ship's computer; null away from a moon. */
   content: OverlayContent | null;
+  /**
+   * HD-27: opened from a moon's "more info" button: after a moment looking out
+   * of the windshield, the view turns to the left wall, where the ship's
+   * computer has the moon's details.
+   */
+  openedForDetails?: boolean;
   stage: CockpitStage;
   /** The universe's log; its flight events go in the ship's log. */
   shipLogs?: ShipLogLike[];
@@ -296,6 +310,7 @@ interface Props {
 
 const CockpitView: React.FC<Props> = ({
   content,
+  openedForDetails = false,
   stage,
   gone = false,
   onLeave,
@@ -533,6 +548,28 @@ const CockpitView: React.FC<Props> = ({
     go("right", ZOOM_MS);
   }, [go, moving, view]);
 
+  // The view and whether it's moving, for timers that fire later.
+  const viewRef = useRef(view);
+  const movingRef = useRef(moving);
+  useEffect(() => {
+    viewRef.current = view;
+    movingRef.current = moving;
+  });
+  // HD-27: a course engaged on the navicomputer: the view steps back from
+  // its screen to the right wall, so the trip is seen through the windshield
+  // with the navicomputer still in view. (A beat first, for the engage to
+  // register on the screen; not if the pilot has moved on, or the cockpit
+  // is stepping aside for the destination.)
+  const engageCourse = useCallback(
+    (targetId: string, targetType: "section" | "moon") => {
+      navConsole?.onNavigate(targetId, targetType);
+      later(ENGAGE_STEP_BACK_MS, () => {
+        if (viewRef.current === "navmonitor" && !movingRef.current) go("right", ZOOM_MS);
+      });
+    },
+    [navConsole, later, go],
+  );
+
   /** Out of the monitor, back to the left wall. */
   const leaveComputer = useCallback(() => {
     if (moving || view !== "monitor") return;
@@ -667,10 +704,28 @@ const CockpitView: React.FC<Props> = ({
   // The screen a shortcut's walk is heading for, while it plays.
   const [going, setGoing] = useState<ShortcutTarget | null>(null);
   const walkId = useRef(0);
-  const viewRef = useRef(view);
+  // HD-27: a moon's details reaching the cockpit turn the view to the left
+  // wall, where the ship's computer glows with them, after a moment looking
+  // out of the windshield: opened by the moon's "more info" button, or
+  // arriving at a job moon while inside. (The cockpit opened at a moon by
+  // its own button keeps facing forward.) Once per moon; only from the
+  // windshield or a wall, never out of a screen the pilot chose.
+  const turnedForTitle = useRef<string | null>(null);
+  const insideSinceTitle = useRef<string | null | undefined>(undefined);
+  const moonTitle = content?.title ?? null;
   useEffect(() => {
-    viewRef.current = view;
-  });
+    if (stage !== "inside" || gone) return;
+    // The details there were when the cockpit came in.
+    if (insideSinceTitle.current === undefined) insideSinceTitle.current = moonTitle;
+    if (!moonTitle || turnedForTitle.current === moonTitle) return;
+    const arrived = moonTitle !== insideSinceTitle.current;
+    if (!arrived && !openedForDetails) return;
+    turnedForTitle.current = moonTitle;
+    later(arrived ? ARRIVAL_TURN_DELAY_MS : DETAILS_TURN_DELAY_MS, () => {
+      const at = viewRef.current;
+      if ((at === "front" || at === "right") && !movingRef.current) go("left", PAN_MS);
+    });
+  }, [moonTitle, openedForDetails, stage, gone, later, go]);
   /**
    * A shortcut: walks there the way a pilot would (back out, turn, zoom in),
    * a short pause at each stop; or, with "Skip transitions" (or reduced
@@ -986,6 +1041,14 @@ const CockpitView: React.FC<Props> = ({
               )}
             </>
           )}
+          {/* HD-27: the ship's computer glows while it has details not yet opened. */}
+          {incoming && view !== "monitor" && stage === "inside" && !gone && (
+            <span
+              className="cockpit-calling"
+              aria-hidden="true"
+              style={{ left: MONITOR.x, top: MONITOR.y, width: MONITOR.w, height: MONITOR.h }}
+            />
+          )}
           {showNavScreen && navConsole && (
             <MonitorSurface corners={SURFACE_CORNERS.nav} {...navLayout}>
               <CockpitNavConsole
@@ -1077,6 +1140,7 @@ const CockpitView: React.FC<Props> = ({
         {view === "navmonitor" && !moving && navConsole && (
           <CockpitNavConsole
             {...navConsole}
+            onNavigate={engageCourse}
             active
             picked={navPick}
             onPick={setNavPick}

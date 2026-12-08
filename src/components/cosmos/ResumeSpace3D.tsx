@@ -2282,6 +2282,8 @@ export default function ResumeSpace3D({
   // HD-16: "See details" at a moon opens the Falcon's cockpit.
   // "gone" plays the curtain lifting after leaving, before unmounting.
   const [cockpitStage, setCockpitStage] = useState<CockpitStage | "gone" | null>(null);
+  // HD-27: the cockpit was opened by a moon's "more info" button.
+  const [cockpitForDetails, setCockpitForDetails] = useState(false);
   // While set, the cockpit drives the camera in place of the orbit camera.
   const cockpitCameraRef = useRef<
     | ((
@@ -7084,6 +7086,7 @@ export default function ResumeSpace3D({
       setMoonIntroComplete(true);
     }
     setCockpitContent(atMoon ? overlayContent : null);
+    setCockpitForDetails(source === "details" && atMoon);
     cockpitStageRef.current = "approach";
     setCockpitStage("approach");
 
@@ -27219,6 +27222,7 @@ export default function ResumeSpace3D({
       {cockpitStage && (
         <CockpitView
           content={cockpitContent}
+          openedForDetails={cockpitForDetails}
           stage={cockpitStage === "gone" ? "leaving" : cockpitStage}
           gone={cockpitStage === "gone"}
           onLeave={() => leaveCockpitRef.current?.("user")}
