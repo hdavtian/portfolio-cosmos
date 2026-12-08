@@ -15,8 +15,11 @@ import { attachMoonSurface, type MoonSurfaceController } from "../moonSurface";
  *    the real moons stay where they are.
  *  - Every so often Mjolnir rescues some: it shoots past the camera and
  *    dives straight into the black hole, then bursts back out of the black
- *    disk toward the camera with a train of pages following it, specks at
- *    first, readable as they come, streaming past the camera and gone.
+ *    disk toward the camera (sometimes round from behind it) towing a
+ *    string of pages on flickering lightning. They come out stretched and
+ *    reddened, as things go in, and heal as they follow, fluttering like
+ *    paper and whipping on the curves; some rescues slow as the string
+ *    passes the camera, to read them, then they stream past and are gone.
  *
  * A few at a time (capped). Nothing new starts when not active; anything
  * already on its way finishes.
@@ -48,6 +51,19 @@ const ARC_SHARE = 0.4;
 const ARC_OUT_S = 9;
 /** Gap between pages in the train behind it (s along its path). */
 const TRAIN_GAP_S = 0.32;
+/** How tightly each page holds its place in the train (1/s): the back ones lag, so the string whips on curves. */
+const TRAIN_GRIP = 7;
+const TRAIN_GRIP_FALLOFF = 0.18;
+/** Out of the hole, a page heals (unstretched, its colors back) over this share of the way out. */
+const HEAL_SHARE = 0.55;
+/** Some rescues slow right down as the string passes the camera, to read the pages. */
+const SLOW_BEAT_SHARE = 0.5;
+const SLOWEST_BEAT = 0.28;
+/** The slow beat lasts at most this long (real seconds), then the rest whip past at speed. */
+const SLOW_BEAT_MAX_S = 4;
+/** The lightning tow from Mjolnir to the first pages. */
+const TOW_ARCS = 2;
+const TOW_POINTS = 12;
 
 /** What it needs of Mjolnir. */
 export interface RescueHammer {
@@ -95,6 +111,9 @@ interface Marcher {
   spread: THREE.Vector3;
   savedFor: number;
   fadeOut: number;
+  /** Saved: its place in the train, and which way it's moving (it's stretched along that while it heals). */
+  slot: number;
+  motion: THREE.Vector3;
 }
 
 const RED = new THREE.Color(1, 0.32, 0.18);
@@ -135,7 +154,15 @@ export class BlackHoleInfall {
     outSeconds: number;
     out: boolean;
     longest: number;
+    /** Whether this one slows as the string passes the camera, and the time scale now. */
+    slowBeat: boolean;
+    slow: number;
+    slowFor: number;
   } | null = null;
+  private readonly pathTarget = new THREE.Vector3();
+  private readonly prevPosition = new THREE.Vector3();
+  private readonly holderInverse = new THREE.Quaternion();
+  private readonly tow: { line: THREE.Line; positions: Float32Array; life: number; gap: number; rejag: number }[] = [];
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
   private readonly forward = new THREE.Vector3();
@@ -149,6 +176,24 @@ export class BlackHoleInfall {
     this.shadowRadius = shadowRadius;
     this.group.name = "black-hole-infall";
     this.loader.setCrossOrigin("anonymous");
+    for (let i = 0; i < TOW_ARCS; i++) {
+      const positions = new Float32Array(TOW_POINTS * 3);
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+      // Over 1 (not tone mapped), so the bloom gives it a halo.
+      const material = new THREE.LineBasicMaterial({
+        color: new THREE.Color(1.7, 1.9, 2.8),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const line = new THREE.Line(geometry, material);
+      line.frustumCulled = false;
+      line.visible = false;
+      this.group.add(line);
+      this.tow.push({ line, positions, life: 0, gap: 0, rejag: 0 });
+    }
   }
 
   setSources(images: string[], moons: FallingMoonSource[], hammer: RescueHammer | null) {
@@ -201,10 +246,16 @@ export class BlackHoleInfall {
         this.untilRescue = this.startRescue(camera) ? RESCUE_MIN_S + Math.random() * (RESCUE_MAX_S - RESCUE_MIN_S) : 4;
       }
     }
-    if (this.rescue) this.updateRescue(step, camera, active);
+    // The rescue (Mjolnir and the saved pages) runs on its own clock, which
+    // some rescues slow as the string passes the camera.
+    const slow = this.rescue?.slow ?? 1;
+    if (this.rescue) this.updateRescue(step * slow, camera, active);
     for (let i = this.marchers.length - 1; i >= 0; i--) {
-      if (!this.advance(this.marchers[i], step, camera)) this.remove(i);
+      const m = this.marchers[i];
+      if (!this.advance(m, m.mode === "saved" ? step * slow : step, camera)) this.remove(i);
     }
+    this.updateSlowBeat(step, camera);
+    this.updateTow(step);
     this.group.visible = this.marchers.length > 0;
   }
 
@@ -276,6 +327,8 @@ export class BlackHoleInfall {
       spread: new THREE.Vector3(),
       savedFor: 0,
       fadeOut: 1,
+      slot: 0,
+      motion: new THREE.Vector3(0, 1, 0),
     });
   }
 
@@ -330,16 +383,29 @@ export class BlackHoleInfall {
         m.surface.replay();
       }
     } else if (m.mode === "saved") {
-      // Following Mjolnir out of the black hole, on its path a little behind it.
+      // Following Mjolnir out of the black hole: each holds a place on its
+      // path a little behind it, the back ones more loosely (so the string
+      // whips on curves).
       m.savedFor += dt;
       const r = this.rescue;
       if (!r || m.savedFor > r.outSeconds + m.delay + 4) return false;
-      this.outPath(r.time - DIVE_S - INSIDE_S - m.delay, m.holder.position);
-      m.holder.position.addScaledVector(m.spread, THREE.MathUtils.clamp((m.savedFor - m.delay) / r.outSeconds, 0, 1));
+      const target = this.outPath(r.time - DIVE_S - INSIDE_S - m.delay, this.pathTarget);
+      target.addScaledVector(m.spread, THREE.MathUtils.clamp((m.savedFor - m.delay) / r.outSeconds, 0, 1));
+      if (m.savedFor - m.delay <= 0) {
+        m.holder.position.copy(target);
+      } else {
+        this.prevPosition.copy(m.holder.position);
+        const grip = TRAIN_GRIP / (1 + TRAIN_GRIP_FALLOFF * m.slot);
+        m.holder.position.lerp(target, 1 - Math.exp(-grip * dt));
+        const moved = this.prevPosition.sub(m.holder.position).negate();
+        if (moved.lengthSq() > 1e-6) m.motion.lerp(moved.normalize(), 1 - Math.exp(-dt * 6)).normalize();
+      }
     }
 
     const r = m.holder.position.distanceTo(this.center);
     if ((m.mode === "march" && r < this.shadowRadius * 1.02) || m.age > 140) return false;
+
+    if (m.mode === "saved") return this.dressSaved(m, r, camera);
 
     // Facing the camera (so a screenshot reads), with a slow wobble; moons tumble.
     m.body.rotation.set(0, 0, 0);
@@ -358,26 +424,133 @@ export class BlackHoleInfall {
     const closeness = this.shadowRadius / r;
     const stretch = 1 + 3.5 * closeness ** 4;
     this.tmp.copy(this.center).sub(m.holder.position).normalize();
-    if (m.mode === "saved") {
-      // Saved: square on to the camera, so they read as they come.
-      m.holder.quaternion.identity();
-      m.holder.scale.setScalar(m.size);
-    } else {
-      const squeeze = 1 / Math.sqrt(stretch);
-      m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
-      m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
-    }
+    const squeeze = 1 / Math.sqrt(stretch);
+    m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
+    m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
     const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
-    // Saved ones streaking back past the camera blur away rather than fill the view.
-    const nearFade =
-      m.mode === "saved" && camera ? THREE.MathUtils.smoothstep(m.holder.position.distanceTo(camera.position), 25, 140) : 1;
     const redden = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5);
     m.materials.forEach((material, i) => {
-      material.opacity = m.fadeIn * fade * m.fadeOut * nearFade;
+      material.opacity = m.fadeIn * fade * m.fadeOut;
       const color = (material as THREE.MeshBasicMaterial).color;
       if (color) color.copy(m.baseColors[i]).lerp(RED, redden * 0.8).multiplyScalar(0.35 + 0.65 * fade);
     });
     return true;
+  }
+
+  /**
+   * A saved page: it leaves the hole the way things go in (stretched along
+   * its way, reddened, dim) and heals as it follows Mjolnir out, so it's
+   * crisp by the time it reaches the camera; it flutters like paper in a
+   * slipstream, less as it passes close (to be read), and fades right at
+   * the camera.
+   */
+  private dressSaved(m: Marcher, r: number, camera: THREE.PerspectiveCamera | null): boolean {
+    const rescue = this.rescue;
+    const out = rescue ? m.savedFor - m.delay : 0;
+    const heal = rescue ? THREE.MathUtils.smoothstep(out, 0, rescue.outSeconds * HEAL_SHARE) : 1;
+    const toCamera = camera ? m.holder.position.distanceTo(camera.position) : Infinity;
+
+    const stretch = 1 + 2.8 * (1 - heal) ** 2;
+    const squeeze = 1 / Math.sqrt(stretch);
+    m.holder.quaternion.setFromUnitVectors(Y, m.motion);
+    m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
+    if (camera) {
+      const calm = 0.45 + 0.55 * THREE.MathUtils.smoothstep(toCamera, 40, 220);
+      this.euler.set(
+        Math.sin(m.age * 1.9 + m.wobble.x) * 0.45 * calm,
+        Math.sin(m.age * 2.4 + m.wobble.y) * 0.5 * calm,
+        Math.sin(m.age * 1.3 + m.wobble.z) * 0.25 * calm,
+      );
+      // Square on to the camera in the world, whatever way the holder points.
+      this.holderInverse.copy(m.holder.quaternion).invert();
+      m.body.quaternion
+        .copy(this.holderInverse)
+        .multiply(camera.quaternion)
+        .multiply(this.wobbleQuat.setFromEuler(this.euler));
+    }
+
+    const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
+    const nearFade = THREE.MathUtils.smoothstep(toCamera, 10, 40);
+    // Unseen until its turn in the string comes.
+    const appear = rescue ? THREE.MathUtils.smoothstep(out, 0, 0.6) : 1;
+    const redden = Math.max(1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5), 1 - heal);
+    const bright = (0.35 + 0.65 * fade) * (0.4 + 0.6 * heal);
+    m.materials.forEach((material, i) => {
+      material.opacity = appear * fade * m.fadeOut * nearFade;
+      const color = (material as THREE.MeshBasicMaterial).color;
+      if (color) color.copy(m.baseColors[i]).lerp(RED, redden * 0.85).multiplyScalar(bright);
+    });
+    return true;
+  }
+
+  /** Slows the rescue's clock (some rescues) while the string passes close to the camera. */
+  private updateSlowBeat(dt: number, camera: THREE.PerspectiveCamera | null) {
+    const r = this.rescue;
+    if (!r) return;
+    let target = 1;
+    if (r.slow < 0.9) r.slowFor += dt;
+    if (r.slowBeat && r.out && camera && r.slowFor < SLOW_BEAT_MAX_S) {
+      let nearest = Infinity;
+      for (const m of this.marchers) {
+        if (m.mode === "saved" && m.savedFor - m.delay > 0) {
+          nearest = Math.min(nearest, m.holder.position.distanceTo(camera.position));
+        }
+      }
+      target = SLOWEST_BEAT + (1 - SLOWEST_BEAT) * THREE.MathUtils.smoothstep(nearest, 45, 260);
+    }
+    r.slow += (target - r.slow) * (1 - Math.exp(-dt * 3));
+  }
+
+  /** Lightning flickering from Mjolnir to the first page, and from it to the next: towing them. */
+  private updateTow(dt: number) {
+    const r = this.rescue;
+    const hammer = this.hammer;
+    const leaders = r?.out
+      ? this.marchers
+          .filter((m) => m.mode === "saved" && m.slot < TOW_ARCS && m.savedFor - m.delay > 0.2)
+          .sort((a, b) => a.slot - b.slot)
+      : [];
+    this.tow.forEach((arc, i) => {
+      const to = leaders[i];
+      const from = i === 0 ? hammer?.root.position : leaders[i - 1]?.holder.position;
+      const live = !!to && !!from && !!hammer?.root.visible;
+      if (!live) {
+        arc.line.visible = false;
+        arc.life = 0;
+        return;
+      }
+      // Strikes on and off: a crackle, a gap, a crackle.
+      if (arc.life > 0) arc.life -= dt;
+      else {
+        arc.gap -= dt;
+        if (arc.gap <= 0) {
+          arc.life = 0.12 + Math.random() * 0.22;
+          arc.gap = 0.04 + Math.random() * 0.3;
+          arc.rejag = 0;
+        }
+      }
+      arc.line.visible = arc.life > 0;
+      if (!arc.line.visible) return;
+      arc.rejag -= dt;
+      if (arc.rejag <= 0) {
+        arc.rejag = 0.045;
+        const a = from;
+        const b = to.holder.position;
+        const jag = a.distanceTo(b) * 0.07;
+        for (let p = 0; p < TOW_POINTS; p++) {
+          const t = p / (TOW_POINTS - 1);
+          this.tmp.copy(a).lerp(b, t);
+          const pinned = Math.sin(Math.PI * t);
+          this.tmp2.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(jag * 2 * pinned);
+          this.tmp.add(this.tmp2);
+          arc.positions[p * 3] = this.tmp.x;
+          arc.positions[p * 3 + 1] = this.tmp.y;
+          arc.positions[p * 3 + 2] = this.tmp.z;
+        }
+        (arc.line.geometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+      }
+      (arc.line.material as THREE.LineBasicMaterial).opacity = Math.min(1, arc.life / 0.06);
+    });
   }
 
   // ── Mjolnir's rescue ──────────────────────────────────────────
@@ -458,6 +631,8 @@ export class BlackHoleInfall {
         spread,
         savedFor: -(DIVE_S + INSIDE_S),
         fadeOut: 1,
+        slot: i,
+        motion: new THREE.Vector3().subVectors(around ?? exit, emerge).normalize(),
       });
     }
     this.rescue = {
@@ -469,6 +644,9 @@ export class BlackHoleInfall {
       outSeconds: around ? ARC_OUT_S : OUT_S,
       out: false,
       longest: (count + 1) * TRAIN_GAP_S,
+      slowBeat: Math.random() < SLOW_BEAT_SHARE,
+      slow: 1,
+      slowFor: 0,
     };
     return true;
   }
@@ -538,6 +716,10 @@ export class BlackHoleInfall {
   }
 
   dispose() {
+    for (const arc of this.tow) {
+      arc.line.geometry.dispose();
+      (arc.line.material as THREE.Material).dispose();
+    }
     if (this.rescue) this.hammer?.release();
     this.rescue = null;
     while (this.marchers.length) this.remove(this.marchers.length - 1);
