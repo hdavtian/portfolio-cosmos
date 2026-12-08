@@ -3229,7 +3229,8 @@ export default function ResumeSpace3D({
         distance === null
           ? 0
           : THREE.MathUtils.smoothstep(distance, 1000, 9000);
-      strength += (target - strength) * (1 - Math.exp(-(target > strength ? 0.9 : 1.6) * dt));
+      // In quickly (the trip should read as the vortex from the start), out gently.
+      strength += (target - strength) * (1 - Math.exp(-(target > strength ? 4 : 1.6) * dt));
       if (strength < 0.002 || !camera) {
         pass.enabled = false;
         return;
@@ -7840,8 +7841,13 @@ export default function ResumeSpace3D({
         (sceneRef.current.camera as THREE.PerspectiveCamera | undefined) ?? null,
       );
       const ship = spaceshipRef.current;
+      // A new trip lets go at once: as soon as the ship turns or the autopilot
+      // has a target (React's "here" only catches up a moment later, and
+      // until then the hold would fight the turn).
+      const leaving = navTurnActiveRef.current || !!navigationSystemRef.current?.getStatus().isNavigating;
       const here =
         blackHoleHereRef.current &&
+        !leaving &&
         !!ship &&
         !manualFlightModeRef.current &&
         !shipCinematicRef.current?.active;
@@ -7979,7 +7985,10 @@ export default function ResumeSpace3D({
       const camera = sceneRef.current.camera as THREE.PerspectiveCamera | undefined;
       const hazeStrength = THREE.MathUtils.smoothstep(pose.heat, 0.45, 0.85);
       if (haze) {
-        haze.enabled = hazeStrength > 0.01 && !inside && !!camera && !!engineSprites?.length;
+        // Only seen from outside, behind the ship: never in the cockpit
+        // (which looks forward, away from the engines).
+        const inCockpit = !!cockpitStageRef.current && cockpitStageRef.current !== "gone";
+        haze.enabled = hazeStrength > 0.01 && !inside && !inCockpit && !!camera && !!engineSprites?.length;
         if (haze.enabled && camera && engineSprites) {
           hazeCenter.set(0, 0, 0);
           for (const sprite of engineSprites) hazeCenter.add(sprite.getWorldPosition(tmp));
@@ -8008,7 +8017,7 @@ export default function ResumeSpace3D({
         haze.dispose();
       }
     };
-  }, [sceneReady, settledViewTargetRef]);
+  }, [sceneReady, settledViewTargetRef, navTurnActiveRef, navigationSystemRef]);
 
   // Telemetry updates are driven by navigationDistance throttle (250ms)
   // so no separate pulse timer is needed.
