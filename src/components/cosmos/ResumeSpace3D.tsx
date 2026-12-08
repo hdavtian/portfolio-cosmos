@@ -193,6 +193,7 @@ import type { ViewerProps, ViewerSubject } from "./cockpit/CockpitViewer";
 import { CockpitToggleButton } from "./cockpit/CockpitToggleButton";
 import { describeCockpitBlock } from "./cockpit/cockpitBlock";
 import { setWindshieldScene } from "./cockpit/windshieldView";
+import { BlackHole } from "./blackHole/BlackHole"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -2123,6 +2124,7 @@ export default function ResumeSpace3D({
   const mountRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const careerGalleryRef = useRef<CareerGallery | null>(null);
+  const blackHoleRef = useRef<BlackHole | null>(null); // HD-28: black hole
   const careerGalleryWorldAnchorRef = useRef<THREE.Vector3 | null>(
     CAREER_GALLERY_WORLD_ANCHOR.clone(),
   );
@@ -17099,6 +17101,11 @@ export default function ResumeSpace3D({
     scene.add(skyfield);
     const universeBackdrop = new UniverseBackdrop(renderer, scene);
     universeBackdropRef.current = universeBackdrop;
+    // HD-28: black hole — a real one, within reach; the lensing follows it.
+    const blackHole = new BlackHole();
+    scene.add(blackHole.group);
+    blackHoleRef.current = blackHole;
+    universeBackdrop.setLensTarget({ position: blackHole.position, coreRadius: blackHole.shadowRadius });
     // Warp tunnel: same "at lightspeed" test as the legacy streaks, along the
     // Falcon's heading (its +Z).
     const universeTravelDirection = new THREE.Vector3();
@@ -22189,6 +22196,8 @@ export default function ResumeSpace3D({
       starfieldMeshRef.current = null;
       skyfieldMeshRef.current = null;
       universeBackdropRef.current?.dispose(); // Universe backdrop
+      blackHoleRef.current?.dispose(); // HD-28: black hole
+      blackHoleRef.current = null;
       universeBackdropRef.current = null;
       sunEnhancementsRef.current?.dispose();
       sunEnhancementsRef.current = null;

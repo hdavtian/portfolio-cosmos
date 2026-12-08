@@ -632,6 +632,7 @@ export class UniverseBackdrop {
   private readonly lensWorld = new THREE.Vector3();
   private readonly lensProjected = new THREE.Vector3();
   private readonly dust: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private lensTarget: { position: THREE.Vector3; coreRadius: number } | null = null;
   private readonly anomalies: Array<{
     mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
     def: AnomalyDef;
@@ -740,16 +741,18 @@ export class UniverseBackdrop {
    * radius; disabled when the backdrop is hidden or the hole is off screen.
    */
   updateLensPass(pass: ShaderPass, camera: THREE.PerspectiveCamera): void {
+    // HD-28: a real black hole in the scene takes over from the card.
+    const target = this.lensTarget;
     const hole = this.anomalies.find((entry) => entry.def.kind === 2);
-    if (!hole || !this.group.visible) {
+    if (!target && (!hole || !this.group.visible)) {
       pass.enabled = false;
       return;
     }
-    const world = hole.mesh.getWorldPosition(this.lensWorld);
+    const world = target ? this.lensWorld.copy(target.position) : hole!.mesh.getWorldPosition(this.lensWorld);
     const distance = camera.position.distanceTo(world);
     this.lensProjected.copy(world).project(camera);
     const inFront = this.lensProjected.z > -1 && this.lensProjected.z < 1;
-    const coreWorld = hole.def.size * 0.5 * BLACK_HOLE_CORE_SHARE;
+    const coreWorld = target ? target.coreRadius : hole!.def.size * 0.5 * BLACK_HOLE_CORE_SHARE;
     const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
     const radius = (coreWorld / Math.max(1, halfHeight)) * 0.5;
     const u = this.lensProjected.x * 0.5 + 0.5;
@@ -764,6 +767,18 @@ export class UniverseBackdrop {
     uniforms.uRadius.value = radius;
     uniforms.uAspect.value = camera.aspect;
     uniforms.uStrength.value = this.style === "vivid" ? 1 : 0.8;
+  }
+
+  /**
+   * HD-28: bend light around a real black hole in the scene (its center and
+   * shadow radius) instead of the backdrop's card, which is hidden while a
+   * target is set. Null goes back to the card.
+   */
+  setLensTarget(target: { position: THREE.Vector3; coreRadius: number } | null): void {
+    this.lensTarget = target;
+    for (const { mesh, def } of this.anomalies) {
+      if (def.kind === 2) mesh.visible = !target;
+    }
   }
 
   /** Where lightspeed state and heading come from (read once per frame). */
