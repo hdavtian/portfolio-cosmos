@@ -241,6 +241,36 @@ $hud: var(--font-hud, "Rajdhani", "Segoe UI", sans-serif);
   }
 }
 
+// HD-27: the ship's computer calling with a moon's details: a soft cyan
+// swell around its screen, until the screen is opened.
+.cockpit-calling {
+  position: absolute;
+  border-radius: 6px;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  box-shadow:
+    0 0 22px 6px rgba(110, 230, 255, 0.85),
+    inset 0 0 26px 6px rgba(110, 230, 255, 0.55);
+  animation: cockpit-calling 2.6s ease-in-out infinite;
+}
+
+@keyframes cockpit-calling {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cockpit-calling {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+
 // A sweep turning on the radar screen beside the Falcon monitor.
 .cockpit-radar {
   position: absolute;
