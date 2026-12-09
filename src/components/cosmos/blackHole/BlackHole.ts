@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { LENS_FADE_FAR, LENS_FADE_NEAR } from "../universeBackdrop/UniverseBackdrop";
 import { BlackHoleDust } from "./dust";
 
 /**
@@ -16,8 +15,8 @@ import { BlackHoleDust } from "./dust";
  *    near the hole: the far side of the disk shows arched over the top and
  *    under the bottom, and thin rings of it hug the shadow (the photon ring);
  *  - rays that get away show the sky in their bent direction, so the stars
- *    behind it smear into arcs and a ring (taking over from the screen-space
- *    lensing pass, which fades out as you come close).
+ *    behind it smear into arcs and a ring (the screen-space lensing pass
+ *    stays off for it: bending the traced image again cut wedges into it).
  *
  * The disk: matter orbiting faster toward the middle (Keplerian), hotter
  * (whiter) inside and redder out, brighter on the side moving toward the
@@ -52,6 +51,22 @@ const HOLD_ELEVATION_DEG = 11;
 const DISK_VIEW_TILT = 16;
 /** Most steps one ray takes (rays skimming the photon sphere use the most). */
 const MAX_STEPS = 160;
+/** Hot spots orbiting near the inner edge: radius (share of the inner edge) and how bright between flares. */
+const SPOTS = [
+  { radius: 1.08, glow: 0.45 },
+  { radius: 1.32, glow: 0.3 },
+  { radius: 1.75, glow: 0.2 },
+];
+/** Seconds between flares (a range), and how a flare rises and fades. */
+const FLARE_GAP_MIN = 7;
+const FLARE_GAP_MAX = 18;
+const FLARE_RISE_S = 0.35;
+const FLARE_FADE_S = 2.6;
+/** The disk's warm light on what's near it (the Falcon, moons): full within NEAR, gone past FAR. */
+const LIGHT_COLOR = new THREE.Color(1.0, 0.62, 0.32);
+const LIGHT_INTENSITY = 7;
+const LIGHT_NEAR = 9_000;
+const LIGHT_FAR = 16_000;
 
 const NOISE = /* glsl */ `
   float bhHash(vec3 p) {
@@ -106,8 +121,26 @@ const traceFragment = /* glsl */ `
   uniform vec3 uDiskV;
   uniform samplerCube uSky;
   uniform float uSkyAmount;
+  // Hot spots: radius (rs), starting angle, brightness.
+  uniform vec3 uSpots[${SPOTS.length}];
   varying vec3 vWorld;
   ${NOISE}
+
+  // Hot spots orbiting at their own Keplerian speed, smeared along the orbit
+  // (a short tail behind them).
+  float spotsAt(float r, float angle) {
+    float total = 0.0;
+    for (int i = 0; i < ${SPOTS.length}; i++) {
+      vec3 spot = uSpots[i];
+      float at = spot.y + uTime * 0.35 * pow(uInner / spot.x, 1.5);
+      float d = mod(angle - at + PI, 2.0 * PI) - PI;
+      // Ahead of it falls off fast, behind it trails.
+      float along = d * spot.x / (d > 0.0 ? 0.35 : 1.4);
+      float across = (r - spot.x) / 0.22;
+      total += spot.z * exp(-(along * along + across * across));
+    }
+    return total;
+  }
 
   // The disk's light where a ray crosses it (q in rs from the center), and
   // how much it hides what's behind.
@@ -125,6 +158,8 @@ const traceFragment = /* glsl */ `
     // Bright inner edge, fading outward.
     float profile = smoothstep(0.0, 0.04, t) * pow(1.0 - t, 1.6) * (1.0 + 2.2 * exp(-t * 7.0));
     float density = profile * (0.35 + 0.9 * streaks + 0.25 * fine);
+    float spots = spotsAt(r, angle);
+    density += spots * 2.2;
     // Doppler beaming: the side orbiting toward the viewer is brighter and bluer.
     vec3 velocity = normalize(cross(uNormal, q));
     float toward = dot(velocity, -rayDir);
@@ -137,6 +172,8 @@ const traceFragment = /* glsl */ `
     vec3 color = mix(hot, warm, smoothstep(0.0, 0.35, t));
     color = mix(color, cool, smoothstep(0.35, 1.0, t));
     color = mix(color, vec3(0.8, 0.88, 1.0), clamp(toward, 0.0, 1.0) * 0.25);
+    // Hot spots burn white-blue.
+    color = mix(color, vec3(0.92, 0.95, 1.0), clamp(spots, 0.0, 1.0) * 0.6);
     return vec4(color * density * beam * well * 0.34, clamp(density * 0.55, 0.0, 0.92));
   }
 
@@ -228,6 +265,12 @@ export class BlackHole {
   readonly diskNormal = new THREE.Vector3();
   private readonly trace: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   private readonly dust: BlackHoleDust;
+  /** The disk's warm light on what's near it; always in the scene (so lit materials never recompile), dark far away. */
+  private readonly light: THREE.PointLight;
+  private readonly spots: THREE.Vector3[];
+  private readonly flares: number[];
+  private nextFlareAt = performance.now() / 1000 + 4;
+  private lastFrame = 0;
   /** An invisible sphere for clicks (the shadow and the disk's bright inner part). */
   readonly pickTarget: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
 
@@ -272,18 +315,27 @@ export class BlackHole {
         uDiskV: { value: diskV },
         uSky: { value: null as THREE.Texture | null },
         uSkyAmount: { value: 0 },
+        uSpots: { value: [] as THREE.Vector3[] },
       },
     });
+    this.spots = SPOTS.map(
+      (spot) => new THREE.Vector3((DISK_INNER / RS) * spot.radius, Math.random() * Math.PI * 2, spot.glow),
+    );
+    this.flares = SPOTS.map(() => -1);
+    material.uniforms.uSpots.value = this.spots;
     this.trace = new THREE.Mesh(new THREE.SphereGeometry(TRACE_RADIUS, 48, 24), material);
     this.trace.name = "black-hole-trace";
     // After the opaque objects, so whatever is behind it is already drawn.
     this.trace.renderOrder = 50;
     this.trace.onBeforeRender = (_renderer, _scene, camera) => {
       const u = material.uniforms;
-      u.uTime.value = performance.now() / 1000;
-      // The bent sky takes over as the screen-space lensing pass fades out.
+      const now = performance.now() / 1000;
+      u.uTime.value = now;
+      // The sky behind it, bent (the screen-space lensing pass is off for a
+      // real black hole: bending twice cut wedges into it on the way in).
       const distance = camera.position.distanceTo(this.position);
-      u.uSkyAmount.value = u.uSky.value ? 1 - THREE.MathUtils.smoothstep(distance, LENS_FADE_NEAR, LENS_FADE_FAR) : 0;
+      u.uSkyAmount.value = u.uSky.value ? 1 : 0;
+      this.updateFlares(now, distance);
     };
     this.group.add(this.trace);
 
@@ -296,12 +348,43 @@ export class BlackHole {
     });
     this.group.add(this.dust.points);
 
+    // At the center, no falloff: from the holding point it reads as the
+    // disk's glow on the side of the ship facing it.
+    this.light = new THREE.PointLight(LIGHT_COLOR, 0, 0, 0);
+    this.light.name = "black-hole-light";
+    this.group.add(this.light);
+
     this.pickTarget = new THREE.Mesh(
       new THREE.SphereGeometry(BLACK_HOLE_SHADOW_RADIUS * 2.6, 24, 16),
       new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }),
     );
     this.pickTarget.name = "black-hole-pick";
     this.group.add(this.pickTarget);
+  }
+
+  /**
+   * Now and then a hot spot flares: it rises fast and fades over a few
+   * seconds, and the disk's light on the ship brightens with it. The light
+   * itself fades out with distance (it is only seen up close).
+   */
+  private updateFlares(now: number, cameraDistance: number): void {
+    const dt = this.lastFrame ? Math.min(0.1, now - this.lastFrame) : 0;
+    this.lastFrame = now;
+    if (dt <= 0) return;
+    if (now >= this.nextFlareAt) {
+      this.flares[Math.floor(Math.random() * SPOTS.length)] = now;
+      this.nextFlareAt = now + FLARE_GAP_MIN + Math.random() * (FLARE_GAP_MAX - FLARE_GAP_MIN);
+    }
+    let flaring = 0;
+    SPOTS.forEach((spot, i) => {
+      const since = this.flares[i] < 0 ? Infinity : now - this.flares[i];
+      const flare =
+        since < FLARE_RISE_S ? since / FLARE_RISE_S : since < Infinity ? Math.exp(-(since - FLARE_RISE_S) / (FLARE_FADE_S / 3)) : 0;
+      this.spots[i].z = spot.glow + flare * 4.5;
+      flaring = Math.max(flaring, flare);
+    });
+    const near = 1 - THREE.MathUtils.smoothstep(cameraDistance, LIGHT_NEAR, LIGHT_FAR);
+    this.light.intensity = LIGHT_INTENSITY * near * (1 + 0.7 * flaring);
   }
 
   /** The baked sky, bent around the hole up close (null: no bent sky). */
