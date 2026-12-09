@@ -19,7 +19,9 @@ import { addEmberEdges, type EmberUniforms } from "./emberEdges";
  *    freeze at the photon ring, redden and fade: lost. A screenshot's
  *    edges catch as it nears the disk, glowing like embers, and burn
  *    inward lap by lap (emberEdges.ts).
- *  - Every so often Mjolnir rescues some of them, for real: it joins the
+ *  - When summoned (the visitor's button, once pages are circling) Mjolnir
+ *    rescues some of them, for real: it flies in and hovers by the ship
+ *    while the ship asks for its help, then joins the
  *    orbit, faster than they go, and circles the hole once, corralling; each
  *    page it passes close to is (mostly) pulled off its orbit with a crack
  *    of lightning and falls in behind it. Then it breaks away from the side
@@ -91,13 +93,14 @@ const EMBER_HEAT_TO = 2.5;
 const EMBER_BURN_BY_RING = 0.5;
 const EMBER_BURN_FROZEN = 0.25;
 const EMBER_RIM_PX = 1.8;
-/** Seconds between rescues (random in this range); one starts only with this many pages in the orbit. */
-const RESCUE_MIN_S = 32;
-const RESCUE_MAX_S = 55;
+/** It can be summoned once this many pages are circling, this long (s) after "all is lost" was told. */
 const RESCUE_MIN_IN_ORBIT = 3;
+const SUMMON_AFTER_LOST_S = 12.5;
 /** Most it brings out at once. */
 const RESCUE_MAX_SAVED = 10;
-/** The rescue (s): in to the orbit; one lap round the hole (corralling); out past the camera. */
+/** The rescue (s): in beside the ship; hovering there while the ship asks; in to the orbit; one lap round the hole (corralling); out past the camera. */
+const ARRIVE_S = 3.5;
+const HOVER_S = 5.5;
 const APPROACH_S = 4.5;
 const CORRAL_LAP_S = 11;
 const EXIT_S = 7;
@@ -124,11 +127,12 @@ const ZAP_S = 0.4;
 const TOW_POINTS = 12;
 
 /**
- * The story, told once per visit: pages start falling ("lost"), Mjolnir
- * comes for them on the first rescue ("mjolnir"), and the string it saved
- * passes the camera ("hope").
+ * The story: pages start falling ("lost", once a visit); summoned, Mjolnir
+ * comes and the ship asks for its help ("mjolnir", every summons); and on
+ * the first rescue of a visit the string it saved passes the camera ("hope"),
+ * followed (by the screen, not here) by its lighter note ("moral").
  */
-export type RescueStoryBeat = "lost" | "mjolnir" | "hope";
+export type RescueStoryBeat = "lost" | "mjolnir" | "hope" | "moral";
 /** "All is lost" once this many have come by on a visit. */
 const STORY_LOST_AFTER = 3;
 /** "Never lose hope" this long (s) into the way out, as the string nears the camera. */
@@ -224,7 +228,10 @@ export class BlackHoleInfall {
   private moons: FallingMoonSource[] = [];
   private hammer: RescueHammer | null = null;
   private untilNext = 0.3;
-  private untilRescue = 18;
+  /** Seconds since "all is lost" was told this visit (the summons waits a little after it). */
+  private sinceLost = 0;
+  private lastCamera: THREE.PerspectiveCamera | null = null;
+  private active = false;
   /** The story: who hears it, how far it has got this visit, and how many have come by. */
   onStory: ((beat: RescueStoryBeat) => void) | null = null;
   private storyStage = 0;
@@ -232,11 +239,12 @@ export class BlackHoleInfall {
   private wasActive = false;
   private loading = false;
   private rescue: {
-    phase: "approach" | "corral" | "exit";
+    phase: "arrive" | "hover" | "approach" | "corral" | "exit";
     time: number;
     phaseTime: number;
-    /** Approach: from beside the camera, on a curve that joins the orbit moving its way. */
+    /** Arrive: in from the edge of the view to hover beside the ship; then from there on a curve that joins the orbit moving its way. */
     entry: THREE.Vector3;
+    hover: THREE.Vector3;
     joinControl: THREE.Vector3;
     join: THREE.Vector3;
     /** Corral: its lane (radius), where it joined (angle), how far round it has gone, and how fast. */
@@ -358,8 +366,12 @@ export class BlackHoleInfall {
     if (active && !this.wasActive) {
       this.storyStage = 0;
       this.visitSpawns = 0;
+      this.sinceLost = 0;
     }
     this.wasActive = active;
+    this.active = active;
+    this.lastCamera = camera;
+    if (this.storyStage >= 1) this.sinceLost += step;
     if (active && camera) {
       this.untilNext -= step;
       const marching = this.marchers.filter((m) => m.mode === "march").length;
@@ -367,11 +379,6 @@ export class BlackHoleInfall {
         this.untilNext = SPAWN_MIN_S + Math.random() * (SPAWN_MAX_S - SPAWN_MIN_S);
         if (this.spawn(camera)) this.visitSpawns += 1;
         if (this.storyStage === 0 && this.visitSpawns >= STORY_LOST_AFTER) this.tell(1, "lost");
-      }
-      this.untilRescue -= step;
-      if (this.untilRescue <= 0 && !this.rescue) {
-        // Too few in line yet (or Mjolnir busy): look again shortly.
-        this.untilRescue = this.startRescue(camera) ? RESCUE_MIN_S + Math.random() * (RESCUE_MAX_S - RESCUE_MIN_S) : 4;
       }
     }
     // The rescue (Mjolnir and the saved pages) runs on its own clock, which
@@ -806,7 +813,7 @@ export class BlackHoleInfall {
     const hammer = this.hammer;
     if (r && r.zapLife > 0) r.zapLife -= dt;
     const leaders =
-      r && r.phase !== "approach"
+      r && (r.phase === "corral" || r.phase === "exit")
         ? this.marchers
             .filter((m) => m.mode === "saved" && m.slot < 2 && m.savedFor > PULL_S * 0.6)
             .sort((a, b) => a.slot - b.slot)
@@ -876,6 +883,32 @@ export class BlackHoleInfall {
     );
   }
 
+  /**
+   * Whether the visitor can summon Mjolnir now: after "all is lost" has
+   * had its moment, with pages circling to save, and Mjolnir free.
+   */
+  get canSummon(): boolean {
+    const hammer = this.hammer;
+    return (
+      this.active &&
+      !this.rescue &&
+      !!this.lastCamera &&
+      !!this.diskNormal &&
+      this.storyStage >= 1 &&
+      this.sinceLost >= SUMMON_AFTER_LOST_S &&
+      !!hammer &&
+      hammer.isLoaded &&
+      !hammer.isAway &&
+      this.marchers.filter((m) => this.catchable(m)).length >= RESCUE_MIN_IN_ORBIT
+    );
+  }
+
+  /** The visitor's summons: Mjolnir comes (false if it can't now). */
+  summon(): boolean {
+    if (!this.canSummon || !this.lastCamera) return false;
+    return this.startRescue(this.lastCamera);
+  }
+
   /** Where the camera is, as an angle round the hole in the disk's frame. */
   private cameraAngle(camera: THREE.PerspectiveCamera) {
     const rel = this.tmp.copy(camera.position).sub(this.center);
@@ -894,26 +927,26 @@ export class BlackHoleInfall {
     if (circling.length < RESCUE_MIN_IN_ORBIT) return false;
     const entry = this.edgePoint(camera, new THREE.Vector3(), 4, 18);
     if (!hammer.borrow(entry)) return false;
+    // It hovers in front, off to the side it came in from, beside the ship.
+    this.cameraBasis(camera);
+    const side = Math.sign(this.tmp.copy(entry).sub(camera.position).dot(this.right)) || 1;
+    const hover = new THREE.Vector3()
+      .copy(camera.position)
+      .addScaledVector(this.forward, 34)
+      .addScaledVector(this.right, side * 9)
+      .addScaledVector(this.up, 3);
 
-    // Its lane: through the middle of where they're circling. It joins a
-    // little before the camera's side of the hole, so its lap starts in view.
-    const radius =
-      circling.reduce((sum, m) => sum + this.tmp.copy(m.holder.position).sub(this.center).length(), 0) /
-      circling.length;
-    const joinAngle = this.cameraAngle(camera) - 0.8;
-    const join = this.orbitPoint(radius, joinAngle, 0, new THREE.Vector3());
-    const joinControl = new THREE.Vector3()
-      .copy(join)
-      .addScaledVector(this.orbitTangent(joinAngle, this.tmp2), -radius * 0.7);
     this.rescue = {
-      phase: "approach",
+      phase: "arrive",
       time: 0,
       phaseTime: 0,
       entry,
-      joinControl,
-      join,
-      radius,
-      joinAngle,
+      hover,
+      // Planned when it leaves the hover (planLane): the pages sink while it waits.
+      joinControl: new THREE.Vector3(),
+      join: new THREE.Vector3(),
+      radius: 0,
+      joinAngle: 0,
       swept: 0,
       omega: (Math.PI * 2) / CORRAL_LAP_S,
       missed: new Set(),
@@ -928,10 +961,28 @@ export class BlackHoleInfall {
       slowBeat: Math.random() < SLOW_BEAT_SHARE,
       slow: 1,
       slowFor: 0,
-      story: this.storyStage === 1,
+      // The first rescue of a visit ends with "never lose hope".
+      story: this.storyStage < 3,
     };
-    if (this.rescue.story) this.tell(2, "mjolnir");
+    this.planLane(camera);
     return true;
+  }
+
+  /**
+   * Its lane: through the middle of where they're circling now. It joins a
+   * little before the camera's side of the hole, so its lap starts in view.
+   */
+  private planLane(camera: THREE.PerspectiveCamera | null) {
+    const r = this.rescue!;
+    const circling = this.marchers.filter((m) => this.catchable(m));
+    if (circling.length > 0) {
+      r.radius =
+        circling.reduce((sum, m) => sum + this.tmp.copy(m.holder.position).sub(this.center).length(), 0) /
+        circling.length;
+    }
+    if (camera) r.joinAngle = this.cameraAngle(camera) - 0.8;
+    this.orbitPoint(r.radius, r.joinAngle, 0, r.join);
+    r.joinControl.copy(r.join).addScaledVector(this.orbitTangent(r.joinAngle, this.tmp), -r.radius * 0.7);
   }
 
   /** Where Mjolnir was at time t of the rescue (its trail; the string follows it). */
@@ -1017,14 +1068,35 @@ export class BlackHoleInfall {
     r.time += dt;
     r.phaseTime += dt;
     const done = r.phase === "exit" && r.phaseTime > EXIT_S + r.longest + 3;
-    if (done || r.time > 90 || !hammer || !hammer.isLoaded || (!active && r.phase === "approach")) {
+    const notYetAtWork = r.phase === "arrive" || r.phase === "hover" || r.phase === "approach";
+    if (done || r.time > 100 || !hammer || !hammer.isLoaded || (!active && notYetAtWork)) {
       hammer?.release();
       this.rescue = null;
       return;
     }
     const at = this.tmp2;
-    if (r.phase === "approach") {
-      // In past the camera, joining the orbit already moving its way.
+    if (r.phase === "arrive") {
+      // In from the edge of the view, slowing to a hover beside the ship.
+      const u = Math.min(1, r.phaseTime / ARRIVE_S);
+      at.copy(r.entry).lerp(r.hover, 1 - (1 - u) ** 2.2);
+      if (u >= 1) {
+        r.phase = "hover";
+        r.phaseTime = 0;
+        // The ship asks for its help (every summons).
+        this.onStory?.("mjolnir");
+        if (this.storyStage < 2) this.storyStage = 2;
+      }
+    } else if (r.phase === "hover") {
+      // Hovering, bobbing a little, while the ship asks.
+      at.copy(r.hover).addScaledVector(this.up, Math.sin(r.phaseTime * 2.2) * 0.6);
+      if (r.phaseTime >= HOVER_S) {
+        r.phase = "approach";
+        r.phaseTime = 0;
+        r.entry.copy(at);
+        this.planLane(camera);
+      }
+    } else if (r.phase === "approach") {
+      // From beside the ship, joining the orbit already moving its way.
       const u = Math.min(1, r.phaseTime / APPROACH_S);
       bezier(r.entry, r.joinControl, r.join, u ** 1.3, at);
       if (u >= 1) {
@@ -1045,7 +1117,7 @@ export class BlackHoleInfall {
       if (lapDone || full || r.swept >= Math.PI * 2.8) this.beginExit(at, angle, camera);
     } else {
       this.exitPath(r.phaseTime, at);
-      if (r.story && this.storyStage === 2 && r.phaseTime >= STORY_HOPE_AT_S) this.tell(3, "hope");
+      if (r.story && this.storyStage === 2 && r.caught > 0 && r.phaseTime >= STORY_HOPE_AT_S) this.tell(3, "hope");
       if (r.phaseTime > EXIT_S + 1.5) hammer.setBorrowHidden(true);
     }
     hammer.root.position.copy(at);
