@@ -14,6 +14,7 @@ import {
   ZOOM,
 } from "../lib/stillSequence";
 import { prefetchCinematic } from "../lib/cinematicPrefetch";
+import { BestOnDesktopTag } from "../../../components/ui/BigScreenNote";
 import "../../../styles/showcase-home-alt.css";
 
 /** Harma's captures of the universe, public/images/features/universe-1 to 18. */
@@ -131,6 +132,8 @@ export function UniverseHome({ onBrowse }: { onBrowse: () => void }) {
         <div className="home-alt__actions">
           <Link to={CINEMATIC_PATH} className="home-alt__enter" onClick={() => enter("button")}>
             Enter the universe
+            {/* Phones are kept out of this homepage's test today; if that changes, they're told here too. */}
+            <BestOnDesktopTag />
           </Link>
           <button
             type="button"
