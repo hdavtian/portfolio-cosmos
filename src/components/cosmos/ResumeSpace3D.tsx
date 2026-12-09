@@ -7766,6 +7766,8 @@ export default function ResumeSpace3D({
   // The visitor's button that summons Mjolnir to the rescue (shown while one can start, once no story line is up).
   const [mjolnirSummonable, setMjolnirSummonable] = useState(false);
   const infallRef = useRef<BlackHoleInfall | null>(null);
+  // Mjolnir's entrance lights up the whole view (the sky cracking, its landing).
+  const [mjolnirFlash, setMjolnirFlash] = useState<{ strength: number; key: number } | null>(null);
   const portfolioCoresRef = useRef(portfolioCores);
   portfolioCoresRef.current = portfolioCores;
   const holdShipLogRef = useRef(shipLog);
@@ -7785,6 +7787,7 @@ export default function ResumeSpace3D({
     let storyKey = 0;
     let wasInfallActive = false;
     infall.onStory = (beat) => setBlackHoleStory({ beat, key: ++storyKey });
+    infall.onFlash = (strength) => setMjolnirFlash({ strength, key: ++storyKey });
     // Really hot: the air behind the engines shimmers (the Career Gallery's haze).
     const composer = composerRef.current;
     const haze = composer ? createHeatHazePass() : null;
@@ -25392,10 +25395,78 @@ export default function ResumeSpace3D({
               }`}</style>
             </div>
           )}
+          {mjolnirFlash && (
+            <div
+              key={mjolnirFlash.key}
+              aria-hidden="true"
+              onAnimationEnd={() => setMjolnirFlash((current) => (current?.key === mjolnirFlash.key ? null : current))}
+              style={{
+                position: "fixed",
+                inset: 0,
+                zIndex: 1240,
+                pointerEvents: "none",
+                background: `radial-gradient(ellipse at 50% 35%, rgba(235, 244, 255, ${mjolnirFlash.strength}) 0%, rgba(150, 190, 255, ${mjolnirFlash.strength * 0.45}) 45%, rgba(60, 90, 200, 0) 85%)`,
+                mixBlendMode: "screen",
+                animation: "mjolnirFlash 0.7s ease-out forwards",
+              }}
+            >
+              <style>{`@keyframes mjolnirFlash {
+                0% { opacity: 0; }
+                8% { opacity: 1; }
+                22% { opacity: 0.35; }
+                30% { opacity: 0.8; }
+                100% { opacity: 0; }
+              }`}</style>
+            </div>
+          )}
           {mjolnirSummonable && !blackHoleStory && (
-            // A rune stone: a broken slab of rock with the call carved into
-            // it, the carving glowing gold and red, floating like a small asteroid.
+            // A rune stone adrift: a broken slab of rock, lit so its bumps,
+            // chips and broken edges stand out, the call carved into it in
+            // smoldering gold. Hovered, the letters catch fire.
             <div className="mjolnir-stone-wrap">
+              <svg className="mjolnir-stone-defs" width="0" height="0" aria-hidden="true">
+                <defs>
+                  <linearGradient id="mjolnirRockBase" x1="0" y1="0" x2="0.35" y2="1">
+                    <stop offset="0" stopColor="#8d8a84" />
+                    <stop offset="0.55" stopColor="#6a6762" />
+                    <stop offset="1" stopColor="#4a4844" />
+                  </linearGradient>
+                  {/* Relief: comic-book grey, a faint grain on the face, the broken edges beveled, lit from the upper left. */}
+                  <filter id="mjolnirRockRelief" x="-5%" y="-15%" width="110%" height="130%">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.07" numOctaves="5" seed="11" result="grain" />
+                    <feTurbulence type="fractalNoise" baseFrequency="0.018 0.045" numOctaves="3" seed="4" result="lumps" />
+                    <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="bevel" />
+                    <feComposite in="grain" in2="lumps" operator="arithmetic" k2="0.35" k3="0.85" k4="-0.1" result="surface" />
+                    {/* Mostly the bevel (relief on the broken edges), a little grain on the face; weights sum to 1 (the filter clamps; more and the face goes flat). */}
+                    <feComposite in="surface" in2="bevel" operator="arithmetic" k2="0.12" k3="0.88" result="height" />
+                    <feDiffuseLighting in="height" surfaceScale="10" diffuseConstant="1.3" lightingColor="#d6d6d6" result="diffuse">
+                      <feDistantLight azimuth="230" elevation="38" />
+                    </feDiffuseLighting>
+                    <feSpecularLighting in="height" surfaceScale="10" specularConstant="0.35" specularExponent="16" lightingColor="#f0e6d8" result="shine">
+                      <feDistantLight azimuth="230" elevation="38" />
+                    </feSpecularLighting>
+                    <feComposite in="diffuse" in2="SourceGraphic" operator="arithmetic" k1="1.15" result="lit" />
+                    <feComposite in="shine" in2="SourceAlpha" operator="in" result="shineIn" />
+                    <feComposite in="lit" in2="shineIn" operator="arithmetic" k2="1" k3="0.8" result="rock" />
+                    <feComposite in="rock" in2="SourceAlpha" operator="in" />
+                  </filter>
+                  {/* Heat: the letters waver, noise rising through them. */}
+                  <filter id="mjolnirFireWarp" x="-10%" y="-60%" width="120%" height="220%">
+                    {/* The noise flickers by changing scale, never by sliding: a slid noise leaves an empty strip, and over it the whole label jumps (a sharp copy above). */}
+                    <feTurbulence type="fractalNoise" baseFrequency="0.035 0.11" numOctaves="2" seed="3" result="n">
+                      <animate attributeName="baseFrequency" values="0.035 0.11;0.04 0.095;0.032 0.12;0.035 0.11" dur="1.1s" repeatCount="indefinite" />
+                    </feTurbulence>
+                    <feDisplacementMap in="SourceGraphic" in2="n" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
+                  </filter>
+                  {/* Flame tongues: the same, much stronger, for the blurred copy licking up off the letters. */}
+                  <filter id="mjolnirFireTongues" x="-10%" y="-120%" width="120%" height="260%">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.05 0.12" numOctaves="3" seed="9" result="n">
+                      <animate attributeName="baseFrequency" values="0.05 0.12;0.058 0.1;0.045 0.135;0.052 0.11;0.05 0.12" dur="0.8s" repeatCount="indefinite" />
+                    </feTurbulence>
+                    <feDisplacementMap in="SourceGraphic" in2="n" scale="26" xChannelSelector="R" yChannelSelector="G" />
+                  </filter>
+                </defs>
+              </svg>
               <button
                 type="button"
                 className="mjolnir-stone"
@@ -25403,19 +25474,51 @@ export default function ResumeSpace3D({
                   if (infallRef.current?.summon()) setMjolnirSummonable(false);
                 }}
               >
+                <svg className="mjolnir-stone-rock" viewBox="0 0 460 92" aria-hidden="true">
+                  <path d="M10 20 L28 8 L52 12 L71 3 L98 9 L122 2 L151 7 L176 1 L203 8 L231 3 L258 9 L284 2 L312 8 L339 3 L366 10 L392 4 L418 11 L441 8 L452 22 L447 36 L457 49 L450 63 L455 77 L440 88 L414 84 L389 90 L361 85 L334 91 L306 86 L279 90 L251 85 L224 91 L196 86 L169 90 L141 85 L113 90 L86 86 L60 91 L36 85 L14 88 L5 74 L11 60 L2 46 L8 33 Z" fill="url(#mjolnirRockBase)" filter="url(#mjolnirRockRelief)" />
+                  {/* The carved band round the inscription. */}
+                  <rect className="mjolnir-stone-groove-light" x="27" y="16" width="406" height="62" rx="28" />
+                  <rect className="mjolnir-stone-groove" x="27" y="15" width="406" height="62" rx="28" />
+                  {/* Cracks and chips, each with its lit lower lip. */}
+                  <g className="mjolnir-stone-crack-light">
+                    <path d="M10 60 L30 56 L39 64 L57 59 L66 66" />
+                    <path d="M333 3 L339 17 L330 29 L338 41" />
+                    <path d="M455 71 L436 67 L427 76 L414 74" />
+                    <path d="M141 85 L147 76 L139 69 L146 61" />
+                    <path d="M231 3 L227 11 L236 15" />
+                  </g>
+                  <g className="mjolnir-stone-crack">
+                    <path d="M10 59 L30 55 L39 63 L57 58 L66 65" />
+                    <path d="M333 2 L339 16 L330 28 L338 40" />
+                    <path d="M455 70 L436 66 L427 75 L414 73" />
+                    <path d="M141 84 L147 75 L139 68 L146 60" />
+                    <path d="M231 2 L227 10 L236 14" />
+                  </g>
+                </svg>
                 <span className="mjolnir-stone-runes" aria-hidden="true">
                   ᛗ ᛃ ᛟ ᛚ ᚾ ᛁ ᚱ ᛫ ᚦ ᛟ ᚱ
                 </span>
-                <span className="mjolnir-stone-words">Summon mighty Mjolnir to help</span>
+                <span className="mjolnir-stone-words" data-text="Summon mighty Mjolnir to help">
+                  Summon mighty Mjolnir to help
+                </span>
                 <span className="mjolnir-stone-runes" aria-hidden="true">
                   ᚺ ᛃ ᚨ ᛚ ᛈ ᛫ ᚢ ᛋ
                 </span>
-                <svg className="mjolnir-stone-cracks" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
-                  <path d="M0 62 L22 58 L31 66 L48 61" />
-                  <path d="M312 0 L318 14 L309 27 L316 38" />
-                  <path d="M400 71 L381 68 L372 77" />
-                  <path d="M128 100 L134 90 L127 83" />
-                </svg>
+                {/* Embers off the burning letters (hovered). */}
+                {[8, 19, 27, 36, 44, 53, 61, 70, 79, 88].map((left, i) => (
+                  <span
+                    key={left}
+                    className="mjolnir-ember"
+                    aria-hidden="true"
+                    style={
+                      {
+                        left: `${left}%`,
+                        animationDelay: `${(i * 0.37) % 1.4}s`,
+                        "--drift": `${((i * 7) % 11) - 5}px`,
+                      } as React.CSSProperties
+                    }
+                  />
+                ))}
               </button>
               <style>{`
                 .mjolnir-stone-wrap {
@@ -25426,85 +25529,119 @@ export default function ResumeSpace3D({
                   z-index: 1260;
                   /* A small asteroid adrift: a deep shadow behind it, the disk's warm light on its rim. */
                   filter:
-                    drop-shadow(0 0 1.5px rgba(255, 196, 130, 0.6))
+                    drop-shadow(0 0 1.2px rgba(255, 196, 130, 0.55))
                     drop-shadow(0 4px 4px rgba(0, 0, 0, 0.6))
-                    drop-shadow(0 18px 16px rgba(0, 0, 0, 0.8))
-                    drop-shadow(0 0 26px rgba(255, 110, 50, 0.16));
+                    drop-shadow(0 20px 18px rgba(0, 0, 0, 0.85))
+                    drop-shadow(0 0 26px rgba(255, 110, 50, 0.14));
                   animation: mjolnirStoneIn 2s ease-out both, mjolnirStoneFloat 7s ease-in-out 2s infinite;
                 }
+                .mjolnir-stone-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
                 .mjolnir-stone {
                   position: relative;
+                  width: 460px;
+                  height: 92px;
                   display: flex;
                   flex-direction: column;
                   align-items: center;
-                  gap: 3px;
-                  padding: 12px 42px 11px;
+                  justify-content: center;
+                  gap: 2px;
+                  padding: 0;
                   border: none;
+                  background: none;
                   cursor: pointer;
-                  /* Broken off on every side, no two edges alike. */
-                  clip-path: polygon(2% 18%, 9% 4%, 21% 9%, 33% 0%, 47% 6%, 58% 2%, 71% 8%, 80% 1%, 92% 7%, 99% 22%, 96% 41%, 100% 58%, 97% 79%, 90% 96%, 76% 91%, 63% 100%, 49% 94%, 36% 99%, 24% 93%, 11% 98%, 3% 84%, 0% 63%, 3% 44%);
-                  background:
-                    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
-                    radial-gradient(ellipse at 22% 30%, rgba(255, 255, 255, 0.12), transparent 55%),
-                    radial-gradient(ellipse at 78% 75%, rgba(0, 0, 0, 0.35), transparent 60%),
-                    radial-gradient(circle at 64% 22%, rgba(70, 90, 70, 0.25), transparent 30%),
-                    linear-gradient(165deg, #77736b 0%, #5a5750 40%, #45423c 75%, #36342f 100%);
-                  box-shadow: inset 2px 3px 2px rgba(255, 255, 255, 0.14), inset -3px -4px 6px rgba(0, 0, 0, 0.5);
                 }
-                .mjolnir-stone:focus-visible { outline: 2px solid rgba(255, 196, 110, 0.9); outline-offset: 4px; }
-                .mjolnir-stone-words {
-                  font-family: "Cinzel", "Times New Roman", serif;
-                  font-size: 21px;
-                  font-weight: 700;
-                  letter-spacing: 1.6px;
-                  white-space: nowrap;
-                  /* Cut into the rock and lit from within: gold, its edges glowing red like hot metal. */
-                  color: #ffd98a;
-                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 3px rgba(255, 170, 60, 0.9), 0 0 9px rgba(225, 50, 20, 0.7), 0 0 18px rgba(200, 30, 10, 0.35);
-                  animation: mjolnirRuneGlow 2.6s ease-in-out infinite;
-                }
+                .mjolnir-stone:focus-visible { outline: 2px solid rgba(255, 196, 110, 0.9); outline-offset: 6px; }
+                .mjolnir-stone-rock { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+                .mjolnir-stone-groove { fill: none; stroke: rgba(22, 19, 15, 0.7); stroke-width: 2; }
+                .mjolnir-stone-groove-light { fill: none; stroke: rgba(255, 240, 220, 0.16); stroke-width: 1.4; }
+                .mjolnir-stone-crack path { fill: none; stroke: rgba(18, 15, 12, 0.85); stroke-width: 1.6; stroke-linejoin: round; }
+                .mjolnir-stone-crack-light path { fill: none; stroke: rgba(255, 238, 215, 0.2); stroke-width: 1.2; stroke-linejoin: round; }
                 .mjolnir-stone-runes {
+                  position: relative;
                   font-family: "Segoe UI Historic", "Noto Sans Runic", serif;
                   font-size: 12px;
                   letter-spacing: 2px;
                   white-space: nowrap;
-                  color: #2a2824;
-                  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.16), 0 -1px 0 rgba(0, 0, 0, 0.5);
+                  color: #2b2620;
+                  text-shadow: 0 1px 0 rgba(255, 240, 220, 0.22), 0 -1px 0 rgba(0, 0, 0, 0.5);
                 }
-                .mjolnir-stone:hover .mjolnir-stone-words {
-                  /* Hovered, the letters sizzle: a quick, uneven crackle of heat along their edges. */
-                  color: #ffe9b8;
-                  animation: mjolnirSizzle 0.42s steps(1, end) infinite;
+                .mjolnir-stone-words {
+                  position: relative;
+                  font-family: "Cinzel", "Times New Roman", serif;
+                  font-size: 21px;
+                  font-weight: 700;
+                  letter-spacing: 1.6px;
+                  line-height: 1.15;
+                  white-space: nowrap;
+                  /* At rest, carved and smoldering: gold, faintly hot at the edges. */
+                  color: #f2c766;
+                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.8), 0 1px 0 rgba(255, 235, 200, 0.18), 0 0 5px rgba(255, 140, 40, 0.45), 0 0 12px rgba(200, 40, 10, 0.25);
                 }
-                .mjolnir-stone-cracks {
+                /* Flame tongues: a blurred, strongly warped copy licking up off the letters. */
+                .mjolnir-stone-words::after {
+                  content: attr(data-text);
                   position: absolute;
                   inset: 0;
-                  width: 100%;
-                  height: 100%;
+                  color: transparent;
+                  background: linear-gradient(0deg, rgba(255, 170, 50, 0.95) 0%, rgba(255, 80, 20, 0.7) 35%, rgba(200, 30, 10, 0) 70%);
+                  -webkit-background-clip: text;
+                  background-clip: text;
+                  text-shadow: none;
+                  transform: translateY(-3px) scaleY(1.5);
+                  transform-origin: 50% 100%;
+                  filter: url(#mjolnirFireTongues) blur(2.4px);
+                  opacity: 0;
+                  pointer-events: none;
+                  transition: opacity 0.35s ease;
+                }
+                .mjolnir-stone:hover .mjolnir-stone-words,
+                .mjolnir-stone:focus-visible .mjolnir-stone-words {
+                  /* On fire: flame colors rising through the letters, wavering with heat. */
+                  color: transparent;
+                  background: linear-gradient(0deg, #fff6d0 0%, #ffd45e 18%, #ff8a1e 38%, #e23a16 55%, #ff9a2a 72%, #ffe08a 100%);
+                  background-size: 100% 260%;
+                  -webkit-background-clip: text;
+                  background-clip: text;
+                  text-shadow: none;
+                  filter: url(#mjolnirFireWarp) drop-shadow(0 0 3px rgba(255, 150, 40, 0.95)) drop-shadow(0 0 9px rgba(230, 60, 15, 0.8));
+                  animation: mjolnirFlameRise 0.9s linear infinite;
+                }
+                .mjolnir-stone:hover .mjolnir-stone-words::after,
+                .mjolnir-stone:focus-visible .mjolnir-stone-words::after {
+                  opacity: 1;
+                  animation: mjolnirTongues 0.23s steps(2, end) infinite alternate;
+                }
+                .mjolnir-ember {
+                  position: absolute;
+                  bottom: 46%;
+                  width: 3px;
+                  height: 3px;
+                  border-radius: 50%;
+                  background: radial-gradient(circle, #fff2b8 0%, #ffb340 45%, rgba(255, 80, 20, 0) 100%);
+                  box-shadow: 0 0 6px rgba(255, 140, 40, 0.9);
+                  opacity: 0;
                   pointer-events: none;
                 }
-                .mjolnir-stone-cracks path {
-                  fill: none;
-                  stroke: rgba(20, 18, 15, 0.75);
-                  stroke-width: 1.4;
-                  vector-effect: non-scaling-stroke;
+                .mjolnir-stone:hover .mjolnir-ember,
+                .mjolnir-stone:focus-visible .mjolnir-ember {
+                  animation: mjolnirEmber 1.4s ease-out infinite;
+                }
+                @keyframes mjolnirFlameRise {
+                  from { background-position: 0% 0%; }
+                  to { background-position: 0% 100%; }
+                }
+                @keyframes mjolnirTongues {
+                  from { transform: translateY(-3px) scaleY(1.5); opacity: 0.7; }
+                  to { transform: translateY(-5px) scaleY(1.75); opacity: 0.9; }
+                }
+                @keyframes mjolnirEmber {
+                  0% { opacity: 0; transform: translate(0, 0) scale(1); }
+                  12% { opacity: 1; }
+                  100% { opacity: 0; transform: translate(var(--drift), -46px) scale(0.4); }
                 }
                 @keyframes mjolnirStoneIn {
                   from { opacity: 0; transform: translateX(-50%) translateY(10px); }
                   to { opacity: 1; transform: translateX(-50%) translateY(0); }
-                }
-                @keyframes mjolnirRuneGlow {
-                  0%, 100% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 2px rgba(255, 170, 60, 0.75), 0 0 7px rgba(225, 50, 20, 0.5), 0 0 14px rgba(200, 30, 10, 0.2); }
-                  50% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 4px rgba(255, 180, 70, 1), 0 0 11px rgba(235, 55, 20, 0.85), 0 0 22px rgba(210, 35, 10, 0.45); }
-                }
-                @keyframes mjolnirSizzle {
-                  0% { color: #ffe9b8; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.5px 0 3px rgba(255, 200, 90, 1), -0.5px 0 10px rgba(240, 60, 20, 0.9), 0 -1px 20px rgba(220, 40, 10, 0.5); }
-                  14% { color: #fff3d6; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), -0.5px 0.5px 2px rgba(255, 230, 150, 1), 0.6px -0.4px 7px rgba(255, 90, 30, 1), 0 0 16px rgba(230, 50, 15, 0.6); }
-                  29% { color: #ffd98a; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 4px rgba(255, 170, 60, 0.8), 0.4px 0.6px 12px rgba(225, 45, 15, 0.75), 0 0 24px rgba(200, 30, 10, 0.4); }
-                  43% { color: #ffeec4; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.7px -0.3px 2px rgba(255, 220, 120, 1), -0.6px 0.4px 9px rgba(250, 70, 25, 0.95), 0 0 18px rgba(225, 40, 10, 0.55); }
-                  57% { color: #ffe0a0; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), -0.4px 0 3px rgba(255, 185, 80, 0.95), 0 0.5px 11px rgba(235, 55, 20, 0.85), 0 0 22px rgba(210, 35, 10, 0.5); }
-                  71% { color: #fff6e0; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 -0.5px 2px rgba(255, 240, 170, 1), 0.5px 0 8px rgba(255, 95, 35, 1), -0.5px 0 15px rgba(230, 50, 15, 0.65); }
-                  86% { color: #ffd98a; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.3px 0.3px 4px rgba(255, 175, 65, 0.85), -0.4px -0.4px 12px rgba(225, 45, 15, 0.8), 0 0 24px rgba(205, 30, 10, 0.45); }
                 }
                 /* Adrift, going nowhere: a slow bob and tilt. */
                 @keyframes mjolnirStoneFloat {

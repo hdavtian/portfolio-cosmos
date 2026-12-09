@@ -59,7 +59,8 @@ const NavBtn: React.FC<{
 
   const btnStyle = useMemo((): React.CSSProperties => {
     const s: React.CSSProperties = {
-      padding: isMoon ? "5px 14px 5px 8px" : "8px 16px",
+      // Moons a little shorter (HD-28), so the column is no taller with Event Horizon added.
+      padding: isMoon ? "2px 14px 2px 8px" : "8px 16px",
       borderRadius: isMoon ? 5 : 7,
       border: `1px solid rgba(200, 200, 255, ${isMoon ? 0.07 : 0.18})`,
       background: `rgba(10, 12, 20, ${isMoon ? 0.45 : 0.72})`,
@@ -427,7 +428,7 @@ const CockpitNavPanel: React.FC<Props> = ({
 
                         {/* Button wrapper — padding creates visual gap without
                             breaking the continuous bracket border */}
-                        <div style={{ flex: 1, padding: "1px 0" }}>
+                        <div style={{ flex: 1, padding: "0.5px 0" }}>
                           <NavBtn
                             target={moon}
                             isCurrent={moonCurrent}
