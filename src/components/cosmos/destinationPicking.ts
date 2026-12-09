@@ -71,3 +71,32 @@ export const pickDestination = (
   }
   return best;
 };
+
+/**
+ * Keeps a far-off destination easy to hit: the mesh picks as a sphere of at
+ * least `minPixels` radius on screen (and never smaller than `baseRadius` in
+ * the world). Up close the base radius is larger and nothing changes; from
+ * across the universe the target stays about a fingertip wide, covering its
+ * label, instead of shrinking to a few pixels.
+ */
+export const keepPickableFromAfar = (mesh: THREE.Mesh, baseRadius: number, minPixels: number) => {
+  const center = new THREE.Vector3();
+  const sphere = new THREE.Sphere();
+  const point = new THREE.Vector3();
+  mesh.raycast = (raycaster, intersects) => {
+    mesh.getWorldPosition(center);
+    let radius = baseRadius;
+    const camera = raycaster.camera as THREE.PerspectiveCamera | undefined;
+    if (camera?.isPerspectiveCamera && typeof window !== "undefined" && window.innerHeight > 0) {
+      const distance = raycaster.ray.origin.distanceTo(center);
+      const worldPerPixel =
+        (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * distance) / (camera.zoom * window.innerHeight);
+      radius = Math.max(baseRadius, worldPerPixel * minPixels);
+    }
+    sphere.set(center, radius);
+    if (!raycaster.ray.intersectSphere(sphere, point)) return;
+    const distance = raycaster.ray.origin.distanceTo(point);
+    if (distance < raycaster.near || distance > raycaster.far) return;
+    intersects.push({ distance, point: point.clone(), object: mesh });
+  };
+};
