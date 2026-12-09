@@ -1,0 +1,158 @@
+/* The "best on a larger screen" note for phones (see BigScreenNote.tsx). Above
+   the universe's loader (z-index 99999) and the film. */
+.big-screen-note {
+  position: fixed;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 100000;
+  box-sizing: border-box;
+  width: min(92vw, 420px);
+  padding: 18px 18px 16px;
+  border: 1px solid rgba(150, 190, 255, 0.26);
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(16, 20, 38, 0.93), rgba(8, 10, 20, 0.95));
+  box-shadow:
+    0 18px 50px rgba(0, 0, 0, 0.55),
+    0 0 32px rgba(90, 140, 255, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(12px);
+  color: rgba(222, 230, 245, 0.92);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  transform: translateX(-50%);
+  animation: big-screen-note-in 600ms cubic-bezier(0.2, 0.8, 0.2, 1) 400ms both;
+}
+
+@keyframes big-screen-note-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .big-screen-note {
+    animation: none;
+  }
+}
+
+.big-screen-note__kicker {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 10px;
+  color: #f2f6ff;
+  font-family: "Rajdhani", system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.big-screen-note__icon,
+.big-screen-tag svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.big-screen-note__icon {
+  width: 22px;
+  height: 22px;
+  color: #8fb6ff;
+}
+
+.big-screen-note__body {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.big-screen-note__body--aside {
+  margin-bottom: 14px;
+  color: rgba(200, 210, 230, 0.72);
+  font-size: 13px;
+}
+
+.big-screen-note__body--aside a {
+  color: #a9c6ff;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.big-screen-note__actions {
+  display: flex;
+  gap: 10px;
+}
+
+.big-screen-note__button {
+  flex: 1;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid rgba(170, 195, 255, 0.35);
+  border-radius: 9px;
+  background: transparent;
+  color: #dfe8ff;
+  font: 600 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+
+.big-screen-note__button.is-primary {
+  border-color: rgba(140, 180, 255, 0.6);
+  background: linear-gradient(180deg, rgba(90, 130, 230, 0.55), rgba(60, 95, 190, 0.55));
+  color: #fff;
+}
+
+.big-screen-note__button:focus-visible {
+  outline: 2px solid #9fc0ff;
+  outline-offset: 2px;
+}
+
+.big-screen-note__status {
+  margin: 10px 0 0;
+  color: #9fe0b8;
+  font-size: 13px;
+}
+
+/* The tag on the links into the universe and the film (phones only). */
+.big-screen-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 7px;
+  border: 1px solid rgba(150, 190, 255, 0.35);
+  border-radius: 999px;
+  color: rgba(190, 210, 255, 0.85);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.big-screen-tag.is-compact {
+  display: inline-flex;
+  margin-left: 5px;
+  padding: 0;
+  border: 0;
+}
+
+.big-screen-tag.is-compact svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0.8;
+}
+
+.big-screen-tag__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

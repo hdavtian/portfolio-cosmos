@@ -1,5 +1,6 @@
 import { pickHomeVariant, type HomepageMode, type HomeVariant, type HomeVariantChoice } from "@hd/content-schema";
 import { setVisitProperties } from "../../../lib/analytics";
+import { isPhone } from "../../../lib/device";
 
 /**
  * HD-26: which homepage this visitor sees (rules in pickHomeVariant). The
@@ -45,9 +46,7 @@ const readPreview = (): HomeVariant | null => {
   return asVariant(read(session, PREVIEW_KEY));
 };
 
-/** Phones are left out of the test: a touch screen that is small both ways. */
-const isPhone = () =>
-  window.matchMedia("(pointer: coarse)").matches && Math.min(window.screen.width, window.screen.height) < 600;
+// Phones are left out of the test (isPhone: a touch screen that is small both ways).
 
 let decided: HomeVariantChoice | null = null;
 
