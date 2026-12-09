@@ -377,6 +377,7 @@ export class MjolnirWanderer {
   private readonly borrowPrev = new THREE.Vector3();
   private trailScale = 1;
   private borrowHidden = false;
+  private borrowSpin = 1;
 
   /** Takes it over, placed at `at` (no trail streaking from where it was). False when it can't come. */
   borrow(at: THREE.Vector3): boolean {
@@ -397,6 +398,21 @@ export class MjolnirWanderer {
   setBorrowScale(scale: number): void {
     this.root.scale.setScalar(scale);
     this.trailScale = scale;
+  }
+
+  /** While borrowed: how fast it spins about its handle (times its cruising spin). */
+  setBorrowSpin(multiplier: number): void {
+    this.borrowSpin = multiplier;
+  }
+
+  /** While borrowed: a blaze of its glow (0..1+), fading by itself. */
+  flare(amount: number): void {
+    this.flash = Math.max(this.flash, amount);
+  }
+
+  /** While borrowed: it throws lightning at a point. */
+  strikeAt(to: THREE.Vector3): void {
+    this.strike(to);
   }
 
   /** While borrowed: out of sight (inside the black hole). */
@@ -423,6 +439,7 @@ export class MjolnirWanderer {
     if (!this.borrowed) return;
     this.borrowed = false;
     this.borrowHidden = false;
+    this.borrowSpin = 1;
     this.root.scale.setScalar(1);
     this.trailScale = 1;
     for (const point of this.trailHistory) point.copy(this.root.position);
@@ -769,7 +786,13 @@ export class MjolnirWanderer {
     this.matrix.lookAt(this.tmp2.set(0, 0, 0), this.tmp.copy(this.heading).negate(), Math.abs(this.heading.y) > 0.98 ? FORWARD : UP);
     this.root.quaternion.setFromRotationMatrix(this.matrix);
 
-    const spinRate = reduced ? 0 : this.state === "spool" || this.state === "jump" ? SPIN_SPOOL : SPIN_CRUISE * Math.min(1, 0.3 + this.speed / CRUISE);
+    const spinRate = reduced
+      ? 0
+      : this.borrowed
+        ? SPIN_CRUISE * this.borrowSpin * Math.min(1, 0.3 + this.speed / CRUISE)
+        : this.state === "spool" || this.state === "jump"
+          ? SPIN_SPOOL
+          : SPIN_CRUISE * Math.min(1, 0.3 + this.speed / CRUISE);
     this.roll += spinRate * dt;
     this.spin.rotation.set(0, 0, this.roll);
     // Refused a lift: a hard shake about its handle, settling.
