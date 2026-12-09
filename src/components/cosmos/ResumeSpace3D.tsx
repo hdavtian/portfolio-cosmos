@@ -7834,6 +7834,9 @@ export default function ResumeSpace3D({
           moons,
           mjolnirRef.current,
         );
+        // Pages join the disk's orbit, and warm in its light (flares too).
+        const hole = blackHoleRef.current;
+        if (hole) infall.setDisk(hole.diskNormal, () => hole.flaring);
       }
       infall.update(
         frameSeconds,

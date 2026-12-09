@@ -303,6 +303,8 @@ export class BlackHole {
   private readonly spots: THREE.Vector3[];
   private readonly flares: number[];
   private nextFlareAt = performance.now() / 1000 + 4;
+  /** 0..1: how hard a hot spot is flaring right now (for lighting what falls in). */
+  flaring = 0;
   private lastFrame = 0;
   /** An invisible sphere for clicks (the shadow and the disk's bright inner part). */
   readonly pickTarget: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
@@ -416,6 +418,7 @@ export class BlackHole {
       this.spots[i].z = spot.glow + flare * 4.5;
       flaring = Math.max(flaring, flare);
     });
+    this.flaring = flaring;
     const near = 1 - THREE.MathUtils.smoothstep(cameraDistance, LIGHT_NEAR, LIGHT_FAR);
     this.light.intensity = LIGHT_INTENSITY * near * (1 + 0.7 * flaring);
   }
