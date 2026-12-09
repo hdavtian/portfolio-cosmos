@@ -378,6 +378,10 @@ export class MjolnirWanderer {
   private trailScale = 1;
   private borrowHidden = false;
   private borrowSpin = 1;
+  /** While borrowed: a pose to hold (world rotation), how far into it, and its turn about the handle. */
+  private readonly borrowPose = new THREE.Quaternion();
+  private borrowPoseBlend = 0;
+  private borrowPoseRoll = 0;
 
   /** Takes it over, placed at `at` (no trail streaking from where it was). False when it can't come. */
   borrow(at: THREE.Vector3): boolean {
@@ -403,6 +407,13 @@ export class MjolnirWanderer {
   /** While borrowed: how fast it spins about its handle (times its cruising spin). */
   setBorrowSpin(multiplier: number): void {
     this.borrowSpin = multiplier;
+  }
+
+  /** While borrowed: held in a pose instead of facing its motion, by `blend` (0..1), turned `roll` about its handle; null lets go. */
+  setBorrowPose(pose: THREE.Quaternion | null, blend: number, roll = 0): void {
+    this.borrowPoseBlend = pose ? THREE.MathUtils.clamp(blend, 0, 1) : 0;
+    if (pose) this.borrowPose.copy(pose);
+    this.borrowPoseRoll = roll;
   }
 
   /** While borrowed: a blaze of its glow (0..1+), fading by itself. */
@@ -440,6 +451,7 @@ export class MjolnirWanderer {
     this.borrowed = false;
     this.borrowHidden = false;
     this.borrowSpin = 1;
+    this.borrowPoseBlend = 0;
     this.root.scale.setScalar(1);
     this.trailScale = 1;
     for (const point of this.trailHistory) point.copy(this.root.position);
@@ -785,6 +797,9 @@ export class MjolnirWanderer {
     this.heading.lerp(wanted, 1 - Math.exp(-dt * 4)).normalize();
     this.matrix.lookAt(this.tmp2.set(0, 0, 0), this.tmp.copy(this.heading).negate(), Math.abs(this.heading.y) > 0.98 ? FORWARD : UP);
     this.root.quaternion.setFromRotationMatrix(this.matrix);
+    // Lent out and posed (the summons' cross): eased toward the pose, its spin stilled.
+    const posed = this.borrowed ? this.borrowPoseBlend : 0;
+    if (posed > 0) this.root.quaternion.slerp(this.borrowPose, posed);
 
     const spinRate = reduced
       ? 0
@@ -793,7 +808,11 @@ export class MjolnirWanderer {
         : this.state === "spool" || this.state === "jump"
           ? SPIN_SPOOL
           : SPIN_CRUISE * Math.min(1, 0.3 + this.speed / CRUISE);
-    this.roll += spinRate * dt;
+    this.roll += spinRate * (1 - posed) * dt;
+    if (posed > 0) {
+      const settled = this.borrowPoseRoll + Math.round((this.roll - this.borrowPoseRoll) / (Math.PI * 2)) * Math.PI * 2;
+      this.roll = THREE.MathUtils.lerp(this.roll, settled, posed * (1 - Math.exp(-dt * 5)));
+    }
     this.spin.rotation.set(0, 0, this.roll);
     // Refused a lift: a hard shake about its handle, settling.
     if (this.refusal > 0) {
