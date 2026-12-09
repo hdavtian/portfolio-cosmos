@@ -103,19 +103,38 @@ const SUMMON_AFTER_LOST_S = 12.5;
 /** Most it brings out at once. */
 const RESCUE_MAX_SAVED = 10;
 /**
- * The rescue (s): the sky cracks with lightning (CRACK_S); it streaks in
- * from deep space, spinning hard, and brakes beside the ship (ARRIVE_S),
- * landing in a blaze of light and lightning; hovers there, crackling, while the ship asks;
- * in to the orbit; one lap round the hole (corralling); out past the camera.
+ * The summons (s): three bolts of lightning strike, one after another, at a
+ * point far out in front (STRIKE_S); from where they meet it flies in head
+ * first, spinning hard, braking close in front of us (ARRIVE_S); it turns up
+ * into a cross, facing us, and holds (POSE_S) before the ship asks for its
+ * help; as the plea starts to fade (PLEA_S) it goes to work. From then on it
+ * keeps rescuing, pages or a moon at random, until the visit ends: back out
+ * of the distance (RETURN_S) to wait beside the ship for the next.
  */
-const CRACK_S = 0.8;
-const ARRIVE_S = 2.8;
-/** How far out it comes from (units), and how hard it spins coming in (times its cruising spin). */
-const ENTRY_DISTANCE = 4200;
+const STRIKE_S = 1.1;
+const STRIKE_DISTANCE = 1400;
+const STRIKE_BOLTS = 3;
+/** Each bolt is a few strands together, for a thick, braided bolt (lines are a pixel wide). */
+const STRIKE_STRANDS = 3;
+const STRIKE_GAP_S = 0.18;
+const SKY_BOLTS = STRIKE_BOLTS * STRIKE_STRANDS;
+const SKY_BOLT_POINTS = 18;
+const ARRIVE_S = 3;
+/** How hard it spins coming in (times its cruising spin). */
 const ENTRY_SPIN = 7;
-const SKY_BOLTS = 5;
-const SKY_BOLT_POINTS = 16;
-const HOVER_S = 5.5;
+/** How far in front it holds (units), and how high (share of that distance; the Falcon is below). */
+const POSE_DISTANCE = 24;
+const POSE_LIFT = 0.12;
+/** How big it is coming in and in the cross (times its size): big enough to fill the view a little, easing back as it goes to work. */
+const POSE_SCALE = 5;
+/** Turning up into the cross, then holding a moment before the ship speaks. */
+const POSE_S = 2.1;
+/** The plea holds until 45% of its line's 10 s (BLACK_HOLE_STORY.mjolnir), then fades: it goes to work then. */
+const PLEA_S = 4.5;
+/** Its turn about its handle in the cross (radians), so the head is broadside to us. */
+const POSE_ROLL = Math.PI / 2;
+/** Back for more: in from the distance to beside the ship. */
+const RETURN_S = 3.5;
 const APPROACH_S = 4.5;
 const CORRAL_LAP_S = 11;
 const EXIT_S = 7;
@@ -192,6 +211,8 @@ export interface RescueHammer {
   setBorrowSpin?(multiplier: number): void;
   flare?(amount: number): void;
   strikeAt?(to: THREE.Vector3): void;
+  /** Held in a pose (world rotation) instead of facing its motion, by `blend` (0..1), turned `roll` about its handle. */
+  setBorrowPose?(pose: THREE.Quaternion | null, blend: number, roll?: number): void;
 }
 
 export interface FallingMoonSource {
@@ -299,6 +320,25 @@ const bezier = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, t: number,
     .addScaledVector(c, t * t);
 };
 
+/** A soft round glow (white core, blue falloff), for where the bolts meet. */
+function makeGlowTexture(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, "rgba(255, 255, 255, 1)");
+  g.addColorStop(0.12, "rgba(225, 238, 255, 0.9)");
+  g.addColorStop(0.4, "rgba(120, 170, 255, 0.28)");
+  g.addColorStop(1, "rgba(60, 100, 255, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 export class BlackHoleInfall {
   readonly group = new THREE.Group();
   private readonly center: THREE.Vector3;
@@ -315,6 +355,8 @@ export class BlackHoleInfall {
   private sinceLost = 0;
   private lastCamera: THREE.PerspectiveCamera | null = null;
   private active = false;
+  /** Summoned this visit: it keeps rescuing until the visit ends (and can't be summoned again till the next). */
+  private engaged = false;
   /** The story: who hears it, how far it has got this visit, and how many have come by. */
   onStory: ((beat: RescueStoryBeat) => void) | null = null;
   /** A flash of light over the whole view (0..1): the sky cracking as Mjolnir comes, and its landing. */
@@ -324,9 +366,12 @@ export class BlackHoleInfall {
   private wasActive = false;
   private loading = false;
   private rescue: {
-    phase: "crack" | "arrive" | "hover" | "approach" | "corral" | "exit" | "windup" | "hurl";
+    phase: "strike" | "arrive" | "pose" | "plea" | "return" | "approach" | "corral" | "exit" | "windup" | "hurl";
     /** Hovering: seconds to its next crackle of lightning. */
     nextCrackle: number;
+    /** How far it's turned into the cross (0..1), and how big it is for the summons (eases back to 1). */
+    poseBlend: number;
+    big: number;
     /** Pages (corral the orbit) or a moon (wind it up and throw it home). */
     moon: MoonThrow | null;
     forMoon: boolean;
@@ -366,8 +411,21 @@ export class BlackHoleInfall {
   private readonly prevPosition = new THREE.Vector3();
   private readonly holderInverse = new THREE.Quaternion();
   private readonly tow: { line: THREE.Line; positions: Float32Array; life: number; gap: number; rejag: number }[] = [];
-  /** The entrance: lightning across the sky. */
-  private readonly skyBolts: { line: THREE.Line; positions: Float32Array; from: THREE.Vector3; to: THREE.Vector3; life: number; rejag: number }[] = [];
+  /** The summons: three bolts strike (each a few strands; the lead strand flashes the view), and a glow where they meet. */
+  private readonly skyBolts: {
+    line: THREE.Line;
+    positions: Float32Array;
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    life: number;
+    rejag: number;
+    delay: number;
+    lead: boolean;
+  }[] = [];
+  private readonly strikeGlow: THREE.Sprite;
+  private strikeGlowLife = 0;
+  private readonly pose = new THREE.Quaternion();
+  private readonly poseBasis = new THREE.Matrix4();
   /** The path a moon will be thrown along, forming as Mjolnir winds it up. */
   private readonly path: THREE.Mesh;
   private readonly pathUniforms = {
@@ -432,8 +490,30 @@ export class BlackHoleInfall {
       line.frustumCulled = false;
       line.visible = false;
       this.group.add(line);
-      this.skyBolts.push({ line, positions, from: new THREE.Vector3(), to: new THREE.Vector3(), life: 0, rejag: 0 });
+      this.skyBolts.push({
+        line,
+        positions,
+        from: new THREE.Vector3(),
+        to: new THREE.Vector3(),
+        life: 0,
+        rejag: 0,
+        delay: 0,
+        lead: false,
+      });
     }
+    this.strikeGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: makeGlowTexture(),
+        color: new THREE.Color(2.4, 2.6, 3.4),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    );
+    this.strikeGlow.visible = false;
+    this.strikeGlow.frustumCulled = false;
+    this.group.add(this.strikeGlow);
     this.path = this.makePath();
     this.group.add(this.path);
   }
@@ -575,6 +655,7 @@ export class BlackHoleInfall {
       this.storyStage = 0;
       this.visitSpawns = 0;
       this.sinceLost = 0;
+      this.engaged = false;
     }
     this.wasActive = active;
     this.active = active;
@@ -600,8 +681,9 @@ export class BlackHoleInfall {
     this.updateSlowBeat(step, camera);
     this.updateTow(step);
     this.updateSkyBolts(step);
+    this.updateStrikeGlow(step);
     this.updatePath(step);
-    this.group.visible = this.marchers.length > 0 || !!this.rescue || this.path.visible;
+    this.group.visible = this.marchers.length > 0 || !!this.rescue || this.path.visible || this.strikeGlow.visible;
   }
 
   // ── Arrivals ──────────────────────────────────────────────────
@@ -1126,6 +1208,7 @@ export class BlackHoleInfall {
     const hammer = this.hammer;
     return (
       this.active &&
+      !this.engaged &&
       !this.rescue &&
       !!this.lastCamera &&
       !!this.diskNormal &&
@@ -1138,12 +1221,33 @@ export class BlackHoleInfall {
     );
   }
 
-  /** The visitor's summons: Mjolnir comes for the pages or, at random, a moon (false if it can't now). */
+  /** The visitor's summons: Mjolnir comes, and keeps rescuing for the rest of the visit (false if it can't now). */
   summon(): boolean {
     if (!this.canSummon || !this.lastCamera) return false;
-    const moons = this.moonsToSave();
-    const goForMoon = moons.length > 0 && (!this.pagesToSave() || Math.random() < MOON_RESCUE_SHARE);
-    return this.startRescue(this.lastCamera, goForMoon);
+    if (!this.startRescue(this.lastCamera)) return false;
+    this.engaged = true;
+    return true;
+  }
+
+  /** What it saves next, at random: the pages, or a moon (null when there's nothing yet). */
+  private pickWork(): "pages" | "moon" | null {
+    const moons = this.moonsToSave().length > 0;
+    const pages = this.pagesToSave();
+    if (!moons && !pages) return null;
+    return moons && (!pages || Math.random() < MOON_RESCUE_SHARE) ? "moon" : "pages";
+  }
+
+  /** Off to work from `at`: catches a moon, or plans its lane through the pages (false when there's nothing yet). */
+  private goToWork(at: THREE.Vector3, camera: THREE.PerspectiveCamera | null): boolean {
+    const r = this.rescue!;
+    const work = this.pickWork();
+    if (!work) return false;
+    r.forMoon = work === "moon";
+    r.phase = "approach";
+    r.phaseTime = 0;
+    r.entry.copy(at);
+    if (!(r.forMoon && this.catchMoon(camera))) this.planLane(camera);
+    return true;
   }
 
   /** Where the camera is, as an angle round the hole in the disk's frame. */
@@ -1157,12 +1261,36 @@ export class BlackHoleInfall {
     return out.copy(this.diskV).multiplyScalar(Math.cos(angle)).addScaledVector(this.diskU, -Math.sin(angle));
   }
 
-  private startRescue(camera: THREE.PerspectiveCamera, forMoon = false): boolean {
+  private startRescue(camera: THREE.PerspectiveCamera): boolean {
     const hammer = this.hammer;
     if (!hammer || !hammer.isLoaded || hammer.isAway || !this.diskNormal) return false;
-    if (forMoon ? this.moonsToSave().length === 0 : !this.pagesToSave()) return false;
-    // It hovers in front, off to one side, beside the ship; it comes from
-    // deep space beyond it, out past the hole, high and off to that side.
+    if (!this.pickWork()) return false;
+    // It holds close in front of us, a little high; the bolts strike far out beyond.
+    this.cameraBasis(camera);
+    const hover = new THREE.Vector3()
+      .copy(camera.position)
+      .addScaledVector(this.forward, POSE_DISTANCE)
+      .addScaledVector(this.up, POSE_DISTANCE * POSE_LIFT);
+    const entry = new THREE.Vector3()
+      .copy(camera.position)
+      .addScaledVector(this.forward, STRIKE_DISTANCE)
+      .addScaledVector(this.up, STRIKE_DISTANCE * POSE_LIFT * 0.6);
+    if (!hammer.borrow(entry)) return false;
+    // Already head first toward us, so it doesn't swing round as it comes.
+    hammer.teleport(entry, this.tmp.subVectors(hover, entry));
+    hammer.setBorrowHidden(true);
+    this.strike(entry, camera);
+    this.rescue = this.newRescue("strike", entry, hover);
+    return true;
+  }
+
+  /** Back for more: in from the distance, off to one side, to wait beside the ship for the next. */
+  private continueRescue(camera: THREE.PerspectiveCamera | null): boolean {
+    const hammer = this.hammer;
+    if (!hammer || !camera) return false;
+    // The pages it brought out are saved (restored, past the camera): they're
+    // done, not towed on behind it (they'd follow the next rescue's trail).
+    for (let i = this.marchers.length - 1; i >= 0; i--) if (this.marchers[i].mode === "saved") this.remove(i);
     this.cameraBasis(camera);
     const side = Math.random() < 0.5 ? -1 : 1;
     const hover = new THREE.Vector3()
@@ -1170,28 +1298,31 @@ export class BlackHoleInfall {
       .addScaledVector(this.forward, 34)
       .addScaledVector(this.right, side * 9)
       .addScaledVector(this.up, 3);
-    const inbound = this.tmp
-      .copy(this.forward)
-      .addScaledVector(this.right, side * (0.25 + Math.random() * 0.2))
-      .addScaledVector(this.up, 0.18 + Math.random() * 0.2)
-      .normalize();
-    const entry = hover.clone().addScaledVector(inbound, ENTRY_DISTANCE);
-    if (!hammer.borrow(entry)) return false;
-    hammer.setBorrowHidden(true);
-    // The sky cracks: lightning between points out along the way it'll come, and a flash.
-    this.crackSky(entry, hover, camera);
-    this.onFlash?.(0.75);
+    const entry = new THREE.Vector3()
+      .copy(camera.position)
+      .addScaledVector(this.forward, 700)
+      .addScaledVector(this.right, side * 520)
+      .addScaledVector(this.up, 160);
+    hammer.teleport(entry, this.tmp.subVectors(hover, entry));
+    hammer.setBorrowHidden(false);
+    hammer.setBorrowSpin?.(1);
+    this.rescue = this.newRescue("return", entry, hover);
+    return true;
+  }
 
-    this.rescue = {
-      phase: "crack",
-      nextCrackle: 0.6,
+  private newRescue(phase: "strike" | "return", entry: THREE.Vector3, hover: THREE.Vector3): NonNullable<BlackHoleInfall["rescue"]> {
+    return {
+      phase,
+      nextCrackle: 0.8,
+      poseBlend: 0,
+      big: phase === "strike" ? POSE_SCALE : 1,
       moon: null,
-      forMoon,
+      forMoon: false,
       time: 0,
       phaseTime: 0,
       entry,
       hover,
-      // Planned when it leaves the hover (planLane): the pages sink while it waits.
+      // Planned when it goes to work (planLane): the pages sink while it waits.
       joinControl: new THREE.Vector3(),
       join: new THREE.Vector3(),
       radius: 0,
@@ -1213,8 +1344,6 @@ export class BlackHoleInfall {
       // The first rescue of a visit ends with "never lose hope".
       story: this.storyStage < 3,
     };
-    if (!forMoon) this.planLane(camera);
-    return true;
   }
 
   // ── Saving a moon ─────────────────────────────────────────────
@@ -1357,28 +1486,55 @@ export class BlackHoleInfall {
     r.joinControl.copy(r.join).addScaledVector(this.orbitTangent(r.joinAngle, this.tmp), -r.radius * 0.7);
   }
 
-  /** The sky cracks: forked bolts between points scattered out along the way it will come. */
-  private crackSky(from: THREE.Vector3, to: THREE.Vector3, camera: THREE.PerspectiveCamera) {
-    const span = from.distanceTo(to);
+  /** Three bolts strike, one after another, out of the sky round `center` and meeting there; a blaze of light where they meet. */
+  private strike(center: THREE.Vector3, camera: THREE.PerspectiveCamera) {
     this.cameraBasis(camera);
+    const span = center.distanceTo(camera.position) * 0.5;
     this.skyBolts.forEach((bolt, i) => {
-      const t = 0.25 + Math.random() * 0.7;
+      const which = Math.floor(i / STRIKE_STRANDS);
+      // From the upper left, above and the upper right (out of the sky), not quite even.
+      const a = Math.PI / 2 + (which - 1) * 0.95 + (Math.random() - 0.5) * 0.35;
+      bolt.to.copy(center);
       bolt.from
-        .copy(to)
-        .lerp(from, t)
-        .addScaledVector(this.right, (Math.random() - 0.5) * span * 0.35)
-        .addScaledVector(this.up, (Math.random() - 0.2) * span * 0.25);
-      bolt.to
-        .copy(bolt.from)
-        .addScaledVector(this.right, (Math.random() - 0.5) * span * 0.3)
-        .addScaledVector(this.up, -(0.1 + Math.random() * 0.25) * span);
-      bolt.life = CRACK_S * (0.6 + Math.random() * 0.5) + i * 0.05;
+        .copy(center)
+        .addScaledVector(this.right, Math.cos(a) * span)
+        .addScaledVector(this.up, Math.sin(a) * span * 0.75)
+        .addScaledVector(this.forward, (Math.random() - 0.3) * span * 0.4);
+      bolt.delay = which * STRIKE_GAP_S;
+      bolt.lead = i % STRIKE_STRANDS === 0;
+      bolt.life = STRIKE_S - bolt.delay + 0.2;
       bolt.rejag = 0;
     });
+    this.onFlash?.(0.6);
+    this.strikeGlow.position.copy(center);
+    this.strikeGlowLife = STRIKE_S + 0.7;
+  }
+
+  private updateStrikeGlow(dt: number) {
+    const glow = this.strikeGlow;
+    if (this.strikeGlowLife <= 0) {
+      glow.visible = false;
+      return;
+    }
+    this.strikeGlowLife -= dt;
+    const age = STRIKE_S + 0.7 - this.strikeGlowLife;
+    // Builds with each bolt, throbbing, and fades as it flies out of it.
+    const grow = Math.min(1, age / (STRIKE_GAP_S * STRIKE_BOLTS + 0.15));
+    const size = this.lastCamera ? glow.position.distanceTo(this.lastCamera.position) * 0.1 : 140;
+    glow.scale.setScalar(size * (0.35 + 0.65 * grow) * (1 + 0.12 * Math.sin(age * 45)));
+    glow.material.opacity = Math.min(1, this.strikeGlowLife / 0.6) * (0.85 + 0.15 * Math.random());
+    glow.visible = true;
   }
 
   private updateSkyBolts(dt: number) {
     for (const bolt of this.skyBolts) {
+      if (bolt.delay > 0) {
+        // Waiting its turn; the lead strand of each bolt flashes the view as it strikes.
+        bolt.delay -= dt;
+        bolt.line.visible = false;
+        if (bolt.delay <= 0 && bolt.lead) this.onFlash?.(0.6);
+        continue;
+      }
       if (bolt.life <= 0) {
         bolt.line.visible = false;
         continue;
@@ -1516,71 +1672,66 @@ export class BlackHoleInfall {
     const done =
       (r.phase === "exit" && r.phaseTime > EXIT_S + r.longest + 3) || (r.phase === "hurl" && r.phaseTime > 4);
     const notYetAtWork =
-      r.phase === "crack" || r.phase === "arrive" || r.phase === "hover" || (r.phase === "approach" && !r.moon);
-    if (done || r.time > 100 || !hammer || !hammer.isLoaded || (!active && notYetAtWork)) {
+      r.phase === "strike" ||
+      r.phase === "arrive" ||
+      r.phase === "pose" ||
+      r.phase === "plea" ||
+      r.phase === "return" ||
+      (r.phase === "approach" && !r.moon);
+    const stuck = r.phaseTime > 60 && r.phase !== "return";
+    if (done || stuck || !hammer || !hammer.isLoaded || (!active && notYetAtWork)) {
+      // Summoned: it keeps at it for the rest of the visit.
+      if (done && active && this.engaged && hammer?.isLoaded && this.continueRescue(camera)) return;
       hammer?.release();
       this.rescue = null;
       return;
     }
+    if (camera) this.cameraBasis(camera);
     const at = this.tmp2;
-    if (r.phase === "crack") {
-      // Hidden, out in deep space, while the sky cracks.
+    if (r.phase === "strike") {
+      // Hidden, far out, while the bolts strike where it will come from.
       at.copy(r.entry);
-      if (r.phaseTime >= CRACK_S) {
+      if (r.phaseTime >= STRIKE_S) {
         r.phase = "arrive";
         r.phaseTime = 0;
         hammer.setBorrowHidden(false);
         hammer.setBorrowSpin?.(ENTRY_SPIN);
-        hammer.flare?.(1.2);
+        hammer.flare?.(1.6);
       }
     } else if (r.phase === "arrive") {
-      // Streaking in from deep space, spinning hard, braking hard beside the ship.
+      // Out of the strike, head first, spinning hard, braking close in front of us.
       const u = Math.min(1, r.phaseTime / ARRIVE_S);
-      at.copy(r.entry).lerp(r.hover, 1 - (1 - u) ** 4);
+      at.copy(r.entry).lerp(r.hover, 1 - (1 - u) ** 3);
       hammer.setBorrowSpin?.(1 + (ENTRY_SPIN - 1) * (1 - u) ** 2);
       if (u >= 1) {
-        // It lands: a blaze of light, lightning thrown out round it.
-        hammer.flare?.(2);
-        this.onFlash?.(0.35);
-        if (camera) {
-          this.cameraBasis(camera);
-          for (let i = 0; i < 3; i++) {
-            const a = (i / 3) * Math.PI * 2 + Math.random();
-            hammer.strikeAt?.(
-              this.tmp
-                .copy(r.hover)
-                .addScaledVector(this.right, Math.cos(a) * 14)
-                .addScaledVector(this.up, Math.sin(a) * 9)
-                .addScaledVector(this.forward, (Math.random() - 0.5) * 10),
-            );
-          }
-        }
-        r.phase = "hover";
+        // (No blaze of glow here: this close, and this big, it would white out the view.)
+        r.phase = "pose";
         r.phaseTime = 0;
-        // The ship asks for its help (every summons).
+      }
+    } else if (r.phase === "pose" || r.phase === "plea") {
+      // Turned up into a cross, facing us, hovering; the ship asks once it's still.
+      at.copy(r.hover).addScaledVector(this.up, Math.sin(r.time * 2) * 0.25);
+      if (r.phase === "plea") this.crackle(r, at, dt, POSE_DISTANCE / 34);
+      if (r.phase === "pose" && r.phaseTime >= POSE_S) {
+        r.phase = "plea";
+        r.phaseTime = 0;
+        // The ship asks for its help.
         this.onStory?.("mjolnir");
         if (this.storyStage < 2) this.storyStage = 2;
+      } else if (r.phase === "plea" && r.phaseTime >= PLEA_S && !this.goToWork(at, camera)) {
+        // Nothing to save yet: it waits here.
+        r.phase = "return";
+        r.phaseTime = RETURN_S;
+        r.entry.copy(r.hover);
       }
-    } else if (r.phase === "hover") {
-      // Hovering, bobbing a little, crackling now and then, while the ship asks.
-      at.copy(r.hover).addScaledVector(this.up, Math.sin(r.phaseTime * 2.2) * 0.6);
-      r.nextCrackle -= dt;
-      if (r.nextCrackle <= 0) {
-        r.nextCrackle = 1 + Math.random() * 1.2;
-        const a = Math.random() * Math.PI * 2;
-        hammer.strikeAt?.(
-          this.pathTarget
-            .copy(r.hover)
-            .addScaledVector(this.right, Math.cos(a) * (6 + Math.random() * 6))
-            .addScaledVector(this.up, Math.sin(a) * (4 + Math.random() * 5)),
-        );
-      }
-      if (r.phaseTime >= HOVER_S) {
-        r.phase = "approach";
-        r.phaseTime = 0;
-        r.entry.copy(at);
-        // A moon: lightning catches it now (if one's still there); else the pages.
-        if (!(r.forMoon && this.catchMoon(camera))) this.planLane(camera);
+    } else if (r.phase === "return") {
+      // In from the distance to beside the ship; it waits there, crackling, till there's something to save.
+      const u = Math.min(1, r.phaseTime / RETURN_S);
+      at.copy(r.entry).lerp(r.hover, 1 - (1 - u) ** 3);
+      if (u >= 1) {
+        at.addScaledVector(this.up, Math.sin(r.time * 2.2) * 0.6);
+        this.crackle(r, at, dt, 1);
+        this.goToWork(at, camera);
       }
     } else if (r.phase === "approach" && r.moon) {
       // Out to the held moon, to the start of its circle.
@@ -1660,9 +1811,39 @@ export class BlackHoleInfall {
     r.trail.push({ t: r.time, at: at.clone() });
     const keep = (RESCUE_MAX_SAVED + 2) * TRAIN_GAP_S + 1;
     while (r.trail.length > 2 && r.trail[1].t < r.time - keep) r.trail.shift();
-    // Big enough to see from afar (it's only about a ship's length).
+    // Big enough to see from afar (it's only about a ship's length); flying
+    // in, less so, so it grows as it comes.
     // (its glow and lightning find it; the hammer itself stays small by the disk).
-    if (camera) hammer.setBorrowScale(Math.max(1, at.distanceTo(camera.position) / 60));
+    const posing = r.phase === "pose" || r.phase === "plea";
+    const summoning = posing || r.phase === "strike" || r.phase === "arrive";
+    r.big = THREE.MathUtils.damp(r.big, summoning ? POSE_SCALE : 1, 1.2, dt);
+    if (camera) {
+      const away = at.distanceTo(camera.position);
+      hammer.setBorrowScale(Math.max(r.big, summoning ? away / 250 : away / 60));
+    }
+    // The cross: head up, handle down, broadside to us; eased in, and out as it goes to work.
+    r.poseBlend = THREE.MathUtils.damp(r.poseBlend, posing ? 1 : 0, posing ? 2.2 : 4, dt);
+    if (camera && r.poseBlend > 0.001) {
+      this.poseBasis.makeBasis(this.right, this.tmp.crossVectors(this.up, this.right), this.up);
+      this.pose.setFromRotationMatrix(this.poseBasis);
+      hammer.setBorrowPose?.(this.pose, r.poseBlend, POSE_ROLL);
+    } else {
+      hammer.setBorrowPose?.(null, 0);
+    }
+  }
+
+  /** Now and then, lightning from it to a point round it (`scale`: how far, relative to beside the ship). */
+  private crackle(r: NonNullable<BlackHoleInfall["rescue"]>, at: THREE.Vector3, dt: number, scale: number) {
+    r.nextCrackle -= dt;
+    if (r.nextCrackle > 0) return;
+    r.nextCrackle = 1 + Math.random() * 1.2;
+    const a = Math.random() * Math.PI * 2;
+    this.hammer?.strikeAt?.(
+      this.pathTarget
+        .copy(at)
+        .addScaledVector(this.right, Math.cos(a) * (6 + Math.random() * 6) * scale)
+        .addScaledVector(this.up, Math.sin(a) * (4 + Math.random() * 5) * scale),
+    );
   }
 
   private remove(index: number) {
@@ -1684,6 +1865,8 @@ export class BlackHoleInfall {
     }
     this.path.geometry.dispose();
     (this.path.material as THREE.Material).dispose();
+    this.strikeGlow.material.map?.dispose();
+    this.strikeGlow.material.dispose();
     if (this.rescue) this.hammer?.release();
     this.rescue = null;
     while (this.marchers.length) this.remove(this.marchers.length - 1);

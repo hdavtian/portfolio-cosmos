@@ -273,7 +273,8 @@ const BLACK_HOLE_STORY: Record<RescueStoryBeat, { text: string; sub?: string; se
     sub: "Our previous work is being forgotten…\nfalling into the abyss for all eternity…",
     seconds: 12,
   },
-  mjolnir: { text: "Magical Uru hammer of Thor…\ncan you help us?", seconds: 9 },
+  // 10 s: it holds to 45% (4.5 s), when Mjolnir goes to work (infall PLEA_S), then fades slowly.
+  mjolnir: { text: "Magical Uru hammer of Thor…\ncan you help us?", seconds: 10 },
   hope: { text: "Never lose hope.", seconds: 11 },
   // The lighter note after it, handwritten.
   moral: { text: "Always save screenshots of your work!", seconds: 9, script: true },
