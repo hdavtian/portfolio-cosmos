@@ -108,6 +108,17 @@ const TOW_ARCS = 3;
 const ZAP_S = 0.4;
 const TOW_POINTS = 12;
 
+/**
+ * The story, told once per visit: pages start falling ("lost"), Mjolnir
+ * comes for them on the first rescue ("mjolnir"), and the string it saved
+ * passes the camera ("hope").
+ */
+export type RescueStoryBeat = "lost" | "mjolnir" | "hope";
+/** "All is lost" once this many have come by on a visit. */
+const STORY_LOST_AFTER = 3;
+/** "Never lose hope" this long (s) into the way out, as the string nears the camera. */
+const STORY_HOPE_AT_S = 2.5;
+
 /** What it needs of Mjolnir. */
 export interface RescueHammer {
   readonly root: THREE.Object3D;
@@ -196,6 +207,11 @@ export class BlackHoleInfall {
   private hammer: RescueHammer | null = null;
   private untilNext = 0.3;
   private untilRescue = 18;
+  /** The story: who hears it, how far it has got this visit, and how many have come by. */
+  onStory: ((beat: RescueStoryBeat) => void) | null = null;
+  private storyStage = 0;
+  private visitSpawns = 0;
+  private wasActive = false;
   private loading = false;
   private rescue: {
     phase: "approach" | "corral" | "exit";
@@ -227,6 +243,8 @@ export class BlackHoleInfall {
     slowBeat: boolean;
     slow: number;
     slowFor: number;
+    /** The rescue the story follows (the first of a visit). */
+    story: boolean;
   } | null = null;
   private readonly pathTarget = new THREE.Vector3();
   private readonly prevPosition = new THREE.Vector3();
@@ -318,12 +336,19 @@ export class BlackHoleInfall {
   update(dt: number, active: boolean, camera: THREE.PerspectiveCamera | null) {
     const step = Math.min(dt, 0.1);
     if (active) this.ensureTextures();
+    // A new visit: the story starts again.
+    if (active && !this.wasActive) {
+      this.storyStage = 0;
+      this.visitSpawns = 0;
+    }
+    this.wasActive = active;
     if (active && camera) {
       this.untilNext -= step;
       const marching = this.marchers.filter((m) => m.mode === "march").length;
       if (this.untilNext <= 0 && marching < MAX_MARCHING) {
         this.untilNext = SPAWN_MIN_S + Math.random() * (SPAWN_MAX_S - SPAWN_MIN_S);
-        this.spawn(camera);
+        if (this.spawn(camera)) this.visitSpawns += 1;
+        if (this.storyStage === 0 && this.visitSpawns >= STORY_LOST_AFTER) this.tell(1, "lost");
       }
       this.untilRescue -= step;
       if (this.untilRescue <= 0 && !this.rescue) {
@@ -369,18 +394,18 @@ export class BlackHoleInfall {
       .addScaledVector(this.up, Math.sin(angle) * lateral);
   }
 
-  private spawn(camera: THREE.PerspectiveCamera) {
+  private spawn(camera: THREE.PerspectiveCamera): boolean {
     // Never one already in play (falling, or being carried out).
     const inPlay = new Set(this.marchers.map((m) => m.source));
     const textures = Array.from(this.textures.values()).filter((t) => !inPlay.has(t));
     const moons = this.moons.filter((source) => !inPlay.has(source.mesh));
     const moon = moons.length > 0 && (textures.length === 0 || Math.random() < MOON_SHARE);
-    if (!moon && textures.length === 0) return;
+    if (!moon && textures.length === 0) return false;
 
     const moonSource = moon ? moons[Math.floor(Math.random() * moons.length)] : null;
     const texture = moon ? null : textures[Math.floor(Math.random() * textures.length)];
     const made = moonSource ? this.makeMoon(moonSource) : this.makeShot(texture!);
-    if (!made) return;
+    if (!made) return false;
     const from = this.edgePoint(camera, new THREE.Vector3(), moon ? 450 : -15, moon ? 800 : 30);
     // The stream: everything bends onto a line into the black hole, about a
     // third of the way there, each a little off it.
@@ -452,6 +477,13 @@ export class BlackHoleInfall {
       slot: 0,
       motion: new THREE.Vector3(0, 1, 0),
     });
+    return true;
+  }
+
+  /** Tells the next beat of the story (each once a visit, in order). */
+  private tell(stage: number, beat: RescueStoryBeat) {
+    this.storyStage = stage;
+    this.onStory?.(beat);
   }
 
   private makeShot(texture: THREE.Texture) {
@@ -824,7 +856,9 @@ export class BlackHoleInfall {
       slowBeat: Math.random() < SLOW_BEAT_SHARE,
       slow: 1,
       slowFor: 0,
+      story: this.storyStage === 1,
     };
+    if (this.rescue.story) this.tell(2, "mjolnir");
     return true;
   }
 
@@ -938,6 +972,7 @@ export class BlackHoleInfall {
       if (lapDone || full || r.swept >= Math.PI * 2.8) this.beginExit(at, angle, camera);
     } else {
       this.exitPath(r.phaseTime, at);
+      if (r.story && this.storyStage === 2 && r.phaseTime >= STORY_HOPE_AT_S) this.tell(3, "hope");
       if (r.phaseTime > EXIT_S + 1.5) hammer.setBorrowHidden(true);
     }
     hammer.root.position.copy(at);

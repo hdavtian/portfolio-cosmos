@@ -197,7 +197,7 @@ import { BLACK_HOLE_HOLD_DISTANCE, BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS
 import { createVortexPass } from "./blackHole/vortexPass"; // HD-28: black hole
 import { HOLD_MAX_BACK, HOLD_MAX_TRIES, holdCycleSeconds, holdPose } from "./blackHole/gravityHold"; // HD-28: black hole
 import { EngineStrain } from "./blackHole/engineStrain"; // HD-28: black hole
-import { BlackHoleInfall, type FallingMoonSource } from "./blackHole/infall"; // HD-28: black hole
+import { BlackHoleInfall, type FallingMoonSource, type RescueStoryBeat } from "./blackHole/infall"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
 import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
@@ -263,6 +263,15 @@ type ShipLabelMark = {
   localPoint: [number, number, number];
 };
 
+/**
+ * HD-28: the Event Horizon's story, once a visit. Each line fades in, stays,
+ * then fades slowly (over the back half of its seconds).
+ */
+const BLACK_HOLE_STORY: Record<RescueStoryBeat, { text: string; seconds: number }> = {
+  lost: { text: "All is lost…", seconds: 11 },
+  mjolnir: { text: "Mighty Mjolnir…\ncan you save them?", seconds: 10 },
+  hope: { text: "Never lose hope.", seconds: 11 },
+};
 const ABOUT_MEMORY_SQUARE_NAV_ID = "memory-squares";
 const ORBITAL_PORTFOLIO_NAV_ID = "orbital-portfolio";
 const ORBITAL_PORTFOLIO_LAYER = 4;
@@ -7745,6 +7754,9 @@ export default function ResumeSpace3D({
   // (gravityWell) and the swing is kept small. Stops the moment
   // anything else moves the ship (a new trip, manual flight).
   const [gravityWell, setGravityWell] = useState<"pull" | "burn" | null>(null);
+  // The Event Horizon's story, a line at a time (once a visit): the pages
+  // fall, Mjolnir comes for them, the saved ones fly past.
+  const [blackHoleStory, setBlackHoleStory] = useState<{ beat: RescueStoryBeat; key: number } | null>(null);
   const portfolioCoresRef = useRef(portfolioCores);
   portfolioCoresRef.current = portfolioCores;
   const holdShipLogRef = useRef(shipLog);
@@ -7759,6 +7771,9 @@ export default function ResumeSpace3D({
     const infall = new BlackHoleInfall(BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS);
     scene.add(infall.group);
     let infallSourced = false;
+    let storyKey = 0;
+    let wasInfallActive = false;
+    infall.onStory = (beat) => setBlackHoleStory({ beat, key: ++storyKey });
     // Really hot: the air behind the engines shimmers (the Career Gallery's haze).
     const composer = composerRef.current;
     const haze = composer ? createHeatHazePass() : null;
@@ -7819,6 +7834,9 @@ export default function ResumeSpace3D({
       const frameSeconds = Math.min(0.1, (now - lastFrame) / 1000);
       lastFrame = now;
       const infallActive = holding && blackHoleHereRef.current;
+      // Leaving ends the story mid-line.
+      if (wasInfallActive && !infallActive) setBlackHoleStory(null);
+      wasInfallActive = infallActive;
       if (infallActive && !infallSourced) {
         infallSourced = true;
         // The job moons with their company skins, all but Stormscape's.
@@ -25354,6 +25372,40 @@ export default function ResumeSpace3D({
               <style>{`@keyframes mjolnirPromptPulse {
                 0%, 100% { opacity: 0.75; }
                 50% { opacity: 1; }
+              }`}</style>
+            </div>
+          )}
+          {blackHoleStory && (
+            <div
+              key={blackHoleStory.key}
+              onAnimationEnd={() => setBlackHoleStory((current) => (current?.key === blackHoleStory.key ? null : current))}
+              style={{
+                position: "fixed",
+                left: "50%",
+                // Below the Falcon, clear of the black hole.
+                top: "80%",
+                transform: "translate(-50%, -50%)",
+                zIndex: 1250,
+                pointerEvents: "none",
+                maxWidth: "min(80vw, 900px)",
+                textAlign: "center",
+                lineHeight: 1.14,
+                whiteSpace: "pre-line",
+                color: "rgba(242, 251, 255, 0.99)",
+                textShadow: "0px 0px 24px rgba(96, 203, 255, 0.58)",
+                fontFamily: "Oswald, Montserrat, Arial, sans-serif",
+                fontSize: "clamp(28px, 3.6vw, 50px)",
+                fontWeight: 500,
+                letterSpacing: "0.15px",
+                animation: `blackHoleStory ${BLACK_HOLE_STORY[blackHoleStory.beat].seconds}s ease-in-out forwards`,
+              }}
+            >
+              {BLACK_HOLE_STORY[blackHoleStory.beat].text}
+              <style>{`@keyframes blackHoleStory {
+                0% { opacity: 0; }
+                15% { opacity: 1; }
+                45% { opacity: 1; }
+                100% { opacity: 0; }
               }`}</style>
             </div>
           )}
