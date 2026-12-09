@@ -1,3 +1,5 @@
+import { isPhone } from "../../lib/device";
+
 /** The address of the cinematic experience. */
 export const CINEMATIC_PATH = "/universe";
 /** Where it used to live; links to it are redirected. */
@@ -11,6 +13,8 @@ export const CINEMATIC_OLD_PATH = "/cinematic";
  */
 export const canKeepAlive = () => {
   if (typeof window === "undefined") return false;
+  // Phones never do (and the ?device=phone preview acts like one).
+  if (isPhone()) return false;
   const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0;
   return window.matchMedia("(min-width: 900px) and (pointer: fine)").matches && memory >= 8;
 };
