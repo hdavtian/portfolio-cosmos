@@ -163,7 +163,7 @@ const traceFragment = /* glsl */ `
     // Doppler beaming: the side orbiting toward the viewer is brighter and bluer.
     vec3 velocity = normalize(cross(uNormal, q));
     float toward = dot(velocity, -rayDir);
-    float beam = clamp(pow(1.0 + 0.45 * toward, 2.2), 0.35, 1.9);
+    float beam = clamp(pow(1.0 + 0.55 * toward, 2.8), 0.22, 2.4);
     // Gravitational redshift: dimmer deep in the well.
     float well = sqrt(max(0.0, 1.0 - 1.0 / r));
     vec3 hot = vec3(1.0, 0.93, 0.8);
@@ -171,10 +171,32 @@ const traceFragment = /* glsl */ `
     vec3 cool = vec3(0.6, 0.16, 0.06);
     vec3 color = mix(hot, warm, smoothstep(0.0, 0.35, t));
     color = mix(color, cool, smoothstep(0.35, 1.0, t));
-    color = mix(color, vec3(0.8, 0.88, 1.0), clamp(toward, 0.0, 1.0) * 0.25);
+    // Coming toward us: bluer; going away: redder.
+    color = mix(color, vec3(0.75, 0.86, 1.0), clamp(toward, 0.0, 1.0) * 0.45);
+    color = mix(color, vec3(0.85, 0.22, 0.08), clamp(-toward, 0.0, 1.0) * 0.35);
     // Hot spots burn white-blue.
     color = mix(color, vec3(0.92, 0.95, 1.0), clamp(spots, 0.0, 1.0) * 0.6);
     return vec4(color * density * beam * well * 0.34, clamp(density * 0.55, 0.0, 0.92));
+  }
+
+  // The disk's puffy inner edge: hot gas thickest where it spills in, a
+  // smooth glow (no texture) sampled along the ray as it passes through.
+  // Returns light per unit length, and how much it hides per unit length.
+  vec4 puffAt(vec3 q, vec3 rayDir) {
+    float r = length(q);
+    float z = dot(q, uNormal);
+    float thick = 0.16 + 0.07 * (r - uInner);
+    float vertical = exp(-(z * z) / (thick * thick));
+    float radial = smoothstep(uInner * 0.9, uInner * 1.02, r) * exp(-(r - uInner) / 1.3);
+    float glow = vertical * radial;
+    if (glow < 0.002) return vec4(0.0);
+    vec3 velocity = normalize(cross(uNormal, q));
+    float toward = dot(velocity, -rayDir);
+    float beam = clamp(pow(1.0 + 0.55 * toward, 2.8), 0.22, 2.4);
+    float well = sqrt(max(0.0, 1.0 - 1.0 / r));
+    vec3 color = mix(vec3(1.0, 0.82, 0.6), vec3(0.78, 0.88, 1.0), clamp(toward, 0.0, 1.0) * 0.4);
+    color = mix(color, vec3(0.9, 0.3, 0.12), clamp(-toward, 0.0, 1.0) * 0.3);
+    return vec4(color * glow * beam * well * 0.28, glow * 0.12);
   }
 
   float depthOf(vec3 worldPoint) {
@@ -214,10 +236,19 @@ const traceFragment = /* glsl */ `
       if (r > uBound && dot(p, v) > 0.0) break;
       // Small steps near the hole, long ones far out.
       float dt = clamp(0.09 * r - 0.04, 0.03, 1.2);
+      // Finer through the puffy inner edge, so its glow is smooth.
+      float zNow = abs(dot(p, uNormal));
+      bool inPuff = r < uInner * 2.6 && zNow < 0.9;
+      if (inPuff) dt = min(dt, 0.12);
       vec3 prev = p;
       // Light bending: a = -3/2 h^2 x / r^5 (Schwarzschild, rs = 1).
       v += -1.5 * h2 * p / pow(r, 5.0) * dt;
       p += v * dt;
+      if (inPuff) {
+        vec4 puff = puffAt(p, normalize(v));
+        color += (1.0 - alpha) * puff.rgb * dt;
+        alpha += (1.0 - alpha) * min(1.0, puff.a * dt);
+      }
       float s0 = dot(prev, uNormal);
       float s1 = dot(p, uNormal);
       if (s0 * s1 < 0.0) {
@@ -237,7 +268,9 @@ const traceFragment = /* glsl */ `
       alpha = 1.0;
     } else {
       // Got away: a glow skimming the photon sphere, and the sky it came from.
-      float ring = exp(-pow((minR - 1.5) / 0.05, 2.0)) * 0.9 + exp(-(minR - 1.5) * 1.6) * 0.07;
+      // Softer, and shimmering a little along its length.
+      float shimmer = 0.75 + 0.35 * bhNoise(vec3(rd * 60.0) + vec3(0.0, 0.0, uTime * 0.8));
+      float ring = exp(-pow((minR - 1.5) / 0.09, 2.0)) * 0.55 * shimmer + exp(-(minR - 1.5) * 1.6) * 0.08;
       color += (1.0 - alpha) * vec3(1.0, 0.78, 0.55) * ring;
       vec3 dir = normalize(v);
       float bend = 1.0 - dot(dir, rd);
