@@ -199,7 +199,7 @@ import { HOLD_MAX_BACK, HOLD_MAX_TRIES, holdCycleSeconds, holdPose } from "./bla
 import { EngineStrain } from "./blackHole/engineStrain"; // HD-28: black hole
 import { BlackHoleInfall, type FallingMoonSource, type RescueStoryBeat } from "./blackHole/infall"; // HD-28: black hole
 import { RED_X_CURSOR, type VesselTarget } from "./vesselPicking";
-import { pickDestination, type Destination, type DestinationObject } from "./destinationPicking";
+import { pickDestination, type Destination, type DestinationObject, keepPickableFromAfar } from "./destinationPicking";
 import type { OrbitCameraInstruction } from "./hooks/useMoonOrbit";
 import {
   buildPortfolioRegistryModel,
@@ -18759,6 +18759,9 @@ export default function ResumeSpace3D({
     portfolioLabel.position.set(0, 170, 0);
     portfolioBeacon.add(portfolioLabel);
     scene.add(portfolioBeacon);
+    // From the solar system the beacon is a few pixels wide; it picks as at
+    // least a 44 px circle on screen (covering its label) wherever you are.
+    keepPickableFromAfar(portfolioBeacon, 180, 44);
     clickablePlanets.push(portfolioBeacon);
     orbitalPortfolioBeaconRef.current = portfolioBeacon;
 
