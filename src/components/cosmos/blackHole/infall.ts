@@ -37,6 +37,19 @@ const MARCH_MAX_S = 52;
 const SIZE_AT_EDGE = 0.12;
 /** A moon's scan replays over its skin this far along its march (near the hole). */
 const MOON_REVEAL_AT = 0.6;
+/**
+ * The spiral: past this share of its march a page (or moon) has joined the
+ * disk's orbit, between these radii (shares of the shadow radius), and
+ * circles in, faster as it goes, until the black hole takes it.
+ */
+const ORBIT_FROM = 0.55;
+const ORBIT_RADIUS_MIN = 3.0;
+const ORBIT_RADIUS_MAX = 4.2;
+/** Tidal stretch toward the hole: 1 + this * (shadow / r)^TIDE_POWER. */
+const TIDE = 5;
+const TIDE_POWER = 2.5;
+/** The disk's warm light on pages near it. */
+const WARM = new THREE.Color(1.0, 0.7, 0.45);
 /** Seconds between rescues (random in this range), and how many it saves. */
 const RESCUE_MIN_S = 32;
 const RESCUE_MAX_S = 55;
@@ -98,6 +111,12 @@ interface Marcher {
   /** March path (a curve into the black hole) and how far along. */
   from: THREE.Vector3;
   via: THREE.Vector3;
+  /** The spiral: where it joins the orbit, at what radius and angle (in the disk's frame), its height above the plane, and the angle it has swept. */
+  capture: THREE.Vector3 | null;
+  orbitRadius: number;
+  orbitAngle: number;
+  orbitHeight: number;
+  orbitSpeed: number;
   duration: number;
   age: number;
   progress: number;
@@ -170,6 +189,12 @@ export class BlackHoleInfall {
   private readonly up = new THREE.Vector3();
   private readonly wobbleQuat = new THREE.Quaternion();
   private readonly euler = new THREE.Euler();
+  /** The disk's plane (normal and two axes in it, U x V = normal), and how hard it flares. */
+  private diskNormal: THREE.Vector3 | null = null;
+  private readonly diskU = new THREE.Vector3();
+  private readonly diskV = new THREE.Vector3();
+  private flaring: () => number = () => 0;
+  private readonly tint = new THREE.Color();
 
   constructor(center: THREE.Vector3, shadowRadius: number) {
     this.center = center.clone();
@@ -200,6 +225,16 @@ export class BlackHoleInfall {
     this.images = images.slice();
     this.moons = moons.slice();
     this.hammer = hammer;
+  }
+
+  /** The disk's plane (so pages join its orbit, turning its way) and its flares (so they light up). */
+  setDisk(normal: THREE.Vector3, flaring: () => number) {
+    this.diskNormal = normal.clone().normalize();
+    this.diskU.set(1, 0, 0);
+    if (Math.abs(this.diskNormal.x) > 0.9) this.diskU.set(0, 1, 0);
+    this.diskU.addScaledVector(this.diskNormal, -this.diskU.dot(this.diskNormal)).normalize();
+    this.diskV.crossVectors(this.diskNormal, this.diskU);
+    this.flaring = flaring;
   }
 
   get count() {
@@ -302,6 +337,32 @@ export class BlackHoleInfall {
       .addScaledVector(toHole, 0.32)
       .add(this.tmp2.randomDirection().multiplyScalar(toHole.length() * 0.04));
 
+    // Where it joins the disk's orbit: below the line it was on, at an orbit
+    // radius, arriving already moving the way the disk turns (the curve's
+    // middle point sits back along the orbit), so there's no kink.
+    let capture: THREE.Vector3 | null = null;
+    let orbitRadius = 0;
+    let orbitAngle = 0;
+    let orbitHeight = 0;
+    let orbitSpeed = 0;
+    const duration = MARCH_MIN_S + Math.random() * (MARCH_MAX_S - MARCH_MIN_S);
+    if (this.diskNormal) {
+      const rel = this.tmp.copy(via).sub(this.center);
+      orbitHeight = rel.dot(this.diskNormal) * 0.35;
+      orbitAngle = Math.atan2(rel.dot(this.diskV), rel.dot(this.diskU));
+      orbitRadius = this.shadowRadius * (ORBIT_RADIUS_MIN + Math.random() * (ORBIT_RADIUS_MAX - ORBIT_RADIUS_MIN));
+      capture = this.orbitPoint(orbitRadius, orbitAngle, orbitHeight, new THREE.Vector3());
+      // Back along the orbit from the capture point: the curve arrives moving along it.
+      const tangent = this.tmp2
+        .copy(this.diskV)
+        .multiplyScalar(Math.cos(orbitAngle))
+        .addScaledVector(this.diskU, -Math.sin(orbitAngle));
+      via.copy(capture).addScaledVector(tangent, -orbitRadius * 0.9);
+      // Its speed where it joins (the curve's end speed), as an angular rate.
+      const curveSeconds = ORBIT_FROM * duration;
+      orbitSpeed = (2 * orbitRadius * 0.9 * 1.5) / curveSeconds / orbitRadius;
+    }
+
     const holder = new THREE.Group();
     holder.position.copy(from);
     holder.add(made.body);
@@ -317,7 +378,12 @@ export class BlackHoleInfall {
       mode: "march",
       from,
       via,
-      duration: MARCH_MIN_S + Math.random() * (MARCH_MAX_S - MARCH_MIN_S),
+      capture,
+      orbitRadius,
+      orbitAngle,
+      orbitHeight,
+      orbitSpeed,
+      duration,
       age: 0,
       progress: 0,
       size: 1,
@@ -376,7 +442,8 @@ export class BlackHoleInfall {
     if (m.mode === "march") {
       // Slow at first (readable), quicker toward the end.
       m.progress = Math.min(1, (m.age / m.duration) ** 2.1);
-      bezier(m.from, m.via, this.center, m.progress, m.holder.position);
+      if (m.capture) this.spiral(m, dt);
+      else bezier(m.from, m.via, this.center, m.progress, m.holder.position);
       m.size = SIZE_AT_EDGE + (1 - SIZE_AT_EDGE) * (1 - THREE.MathUtils.smoothstep(m.progress, 0.25, 1)) ** 0.9;
       if (m.surface && !m.replayed && m.progress >= MOON_REVEAL_AT) {
         m.replayed = true;
@@ -407,6 +474,14 @@ export class BlackHoleInfall {
 
     if (m.mode === "saved") return this.dressSaved(m, r, camera);
 
+    // Near the edge: stretched toward the hole, squeezed across, reddened, fading.
+    const closeness = this.shadowRadius / r;
+    const stretch = 1 + TIDE * closeness ** TIDE_POWER;
+    this.tmp.copy(this.center).sub(m.holder.position).normalize();
+    const squeeze = 1 / Math.sqrt(stretch);
+    m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
+    m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
+
     // Facing the camera (so a screenshot reads), with a slow wobble; moons tumble.
     m.body.rotation.set(0, 0, 0);
     if (m.kind === "shot" && camera) {
@@ -415,26 +490,62 @@ export class BlackHoleInfall {
         Math.sin(m.age * 0.33 + m.wobble.y) * 0.45,
         Math.sin(m.age * 0.21 + m.wobble.z) * 0.3,
       );
-      m.body.quaternion.copy(camera.quaternion).multiply(this.wobbleQuat.setFromEuler(this.euler));
+      // Square on to the camera in the world, upright, whatever way the
+      // holder points (it turns toward the hole for the stretch; without
+      // undoing that turn the pages came out upside down).
+      this.holderInverse.copy(m.holder.quaternion).invert();
+      m.body.quaternion
+        .copy(this.holderInverse)
+        .multiply(camera.quaternion)
+        .multiply(this.wobbleQuat.setFromEuler(this.euler));
     } else {
       m.body.rotation.set(m.wobble.x + m.age * 0.05, m.wobble.y + m.age * 0.08, 0);
     }
-
-    // Near the edge: stretched toward the hole, squeezed across, reddened, fading.
-    const closeness = this.shadowRadius / r;
-    const stretch = 1 + 3.5 * closeness ** 4;
-    this.tmp.copy(this.center).sub(m.holder.position).normalize();
-    const squeeze = 1 / Math.sqrt(stretch);
-    m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
-    m.holder.scale.set(squeeze * m.size, stretch * m.size, squeeze * m.size);
     const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
     const redden = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5);
     m.materials.forEach((material, i) => {
       material.opacity = m.fadeIn * fade * m.fadeOut;
       const color = (material as THREE.MeshBasicMaterial).color;
-      if (color) color.copy(m.baseColors[i]).lerp(RED, redden * 0.8).multiplyScalar(0.35 + 0.65 * fade);
+      if (!color) return;
+      color.copy(m.baseColors[i]).lerp(RED, redden * 0.8).multiplyScalar(0.35 + 0.65 * fade);
+      // The disk's warm light, stronger near it and when a hot spot flares
+      // (moons are lit by the real light already).
+      if (m.kind === "shot") {
+        const warm = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.5, this.shadowRadius * 6);
+        const lit = warm * (0.45 + 0.9 * this.flaring());
+        color.multiply(this.tint.setRGB(1, 1, 1).lerp(WARM, warm * 0.6)).multiplyScalar(1 + lit);
+      }
     });
     return true;
+  }
+
+  /** A point on the orbit (radius, angle in the disk's frame, height above it). */
+  private orbitPoint(radius: number, angle: number, height: number, out: THREE.Vector3) {
+    return out
+      .copy(this.center)
+      .addScaledVector(this.diskU, Math.cos(angle) * radius)
+      .addScaledVector(this.diskV, Math.sin(angle) * radius)
+      .addScaledVector(this.diskNormal!, height);
+  }
+
+  /**
+   * The march with the spiral: in from the edge of the view on a curve
+   * that joins the disk's orbit, then round with the disk (the way it turns),
+   * falling inward and settling into its plane, faster as it goes (Kepler),
+   * until the black hole takes it.
+   */
+  private spiral(m: Marcher, dt: number) {
+    const t = m.age / m.duration;
+    if (t < ORBIT_FROM) {
+      // Slow at first (readable), quicker as it nears the orbit.
+      const a = (t / ORBIT_FROM) ** 1.5;
+      bezier(m.from, m.via, m.capture!, a, m.holder.position);
+      return;
+    }
+    const s = Math.min(1, (t - ORBIT_FROM) / (1 - ORBIT_FROM));
+    const radius = m.orbitRadius - (m.orbitRadius - this.shadowRadius * 0.98) * s ** 1.4;
+    m.orbitAngle += m.orbitSpeed * (m.orbitRadius / radius) ** 1.5 * dt;
+    this.orbitPoint(radius, m.orbitAngle, m.orbitHeight * (1 - s) ** 2, m.holder.position);
   }
 
   /**
@@ -621,6 +732,11 @@ export class BlackHoleInfall {
         mode: "saved",
         from: emerge.clone(),
         via: emerge.clone(),
+        capture: null,
+        orbitRadius: 0,
+        orbitAngle: 0,
+        orbitHeight: 0,
+        orbitSpeed: 0,
         duration: 1,
         age: 0,
         progress: 0,
