@@ -60,6 +60,8 @@ const MOON_REVEAL_AT = 0.6;
 const LAPS = 5;
 /** Once on the orbit it picks up to this many times its joining speed over the first half lap (five laps take about a minute and a half). */
 const ORBIT_PACE = 2;
+/** Once Mjolnir is summoned, everything circles this much slower (eased in), so the rescues can keep up. */
+const ORBIT_CALM = 0.6;
 const ORBIT_FROM = 0.55;
 const ORBIT_RADIUS_MIN = 3.0;
 const ORBIT_RADIUS_MAX = 4.2;
@@ -161,6 +163,10 @@ const PATH_STRENGTH = 0.45;
 const PATH_FROM = 0.3;
 const PATH_FULL = 0.85;
 const PATH_LINGER_S = 1.8;
+/** Share of page rescues that leave out into deep space to one side (the rest go past the camera). */
+const EXIT_AWAY_SHARE = 0.35;
+/** Thrown, the moon is drawn onto the path's line over this long (it's let go a little off it). */
+const MOON_SETTLE_S = 0.7;
 /** When both are possible, the share of summonses that go for a moon. */
 const MOON_RESCUE_SHARE = 0.5;
 /** It catches a page that comes this close (share of the shadow radius), this often: some get away. */
@@ -248,9 +254,12 @@ interface MoonThrow {
   precess: number;
   /** Toward the real moon, and the throw: how fast, how it picks up. */
   home: THREE.Vector3;
-  /** Where the throw's path starts (the middle of the wind-up), and how wide it is there. */
+  /** Where the throw's path starts (where the wind-up ends, set when it's caught: the path doesn't move), and how wide it is there. */
   pathFrom: THREE.Vector3;
   pathRadius: number;
+  /** Thrown: how far it is off the path's line, closed over MOON_SETTLE_S. */
+  settle: THREE.Vector3;
+  settleLeft: number;
   speed: number;
   boost: number;
   released: boolean;
@@ -357,6 +366,8 @@ export class BlackHoleInfall {
   private active = false;
   /** Summoned this visit: it keeps rescuing until the visit ends (and can't be summoned again till the next). */
   private engaged = false;
+  /** Orbit pace (1, or ORBIT_CALM once summoned), eased. */
+  private orbitCalm = 1;
   /** The story: who hears it, how far it has got this visit, and how many have come by. */
   onStory: ((beat: RescueStoryBeat) => void) | null = null;
   /** A flash of light over the whole view (0..1): the sky cracking as Mjolnir comes, and its landing. */
@@ -394,6 +405,8 @@ export class BlackHoleInfall {
     exitFrom: THREE.Vector3;
     exitControl: THREE.Vector3;
     exit: THREE.Vector3;
+    /** Out into deep space (the string fades as it goes), not past the camera. */
+    exitAway: boolean;
     /** Where it has been (time, place): the string follows it. */
     trail: { t: number; at: THREE.Vector3 }[];
     longest: number;
@@ -660,6 +673,7 @@ export class BlackHoleInfall {
     this.wasActive = active;
     this.active = active;
     this.lastCamera = camera;
+    this.orbitCalm = THREE.MathUtils.damp(this.orbitCalm, this.engaged ? ORBIT_CALM : 1, 0.5, step);
     if (this.storyStage >= 1) this.sinceLost += step;
     if (active && camera) {
       this.untilNext -= step;
@@ -1018,7 +1032,7 @@ export class BlackHoleInfall {
     if (laps >= 1) m.freeze = Math.min(1, m.freeze + dt / FREEZE_S);
     const held = (1 - 0.85 * THREE.MathUtils.smoothstep(laps, 0.85, 1)) * (1 - m.freeze);
     const pace = 1 + (ORBIT_PACE - 1) * THREE.MathUtils.smoothstep(m.swept, 0, Math.PI);
-    const turn = m.orbitSpeed * pace * (m.orbitRadius / radius) ** 1.5 * held * dt;
+    const turn = m.orbitSpeed * pace * (m.orbitRadius / radius) ** 1.5 * held * this.orbitCalm * dt;
     m.swept += turn;
     m.orbitAngle += turn;
     this.orbitPoint(radius, m.orbitAngle, m.orbitHeight * (1 - laps) ** 2, m.holder.position);
@@ -1057,6 +1071,9 @@ export class BlackHoleInfall {
 
     const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
     const nearFade = THREE.MathUtils.smoothstep(toCamera, 10, 40);
+    // Leaving into deep space: the string fades out as it goes.
+    const leaving = this.rescue?.phase === "exit" && this.rescue.exitAway ? this.rescue.phaseTime - m.delay : -1;
+    const awayFade = leaving < 0 ? 1 : 1 - THREE.MathUtils.smoothstep(leaving, EXIT_S * 0.45, EXIT_S);
     const redden = Math.max(
       1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5),
       (1 - heal) * 0.6,
@@ -1065,7 +1082,7 @@ export class BlackHoleInfall {
     // Still in the disk's warm light while near it.
     const warm = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.5, this.shadowRadius * 6);
     m.materials.forEach((material, i) => {
-      material.opacity = fade * m.fadeOut * nearFade;
+      material.opacity = fade * m.fadeOut * nearFade * awayFade;
       const color = (material as THREE.MeshBasicMaterial).color;
       if (!color) return;
       color.copy(m.baseColors[i]).lerp(RED, redden * 0.85).multiplyScalar(bright);
@@ -1271,10 +1288,14 @@ export class BlackHoleInfall {
       .copy(camera.position)
       .addScaledVector(this.forward, POSE_DISTANCE)
       .addScaledVector(this.up, POSE_DISTANCE * POSE_LIFT);
+    // The bolts strike somewhere different each time: center, left, right, higher or lower (above the Falcon).
+    const halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * STRIKE_DISTANCE;
+    const halfWidth = halfHeight * camera.aspect;
     const entry = new THREE.Vector3()
       .copy(camera.position)
       .addScaledVector(this.forward, STRIKE_DISTANCE)
-      .addScaledVector(this.up, STRIKE_DISTANCE * POSE_LIFT * 0.6);
+      .addScaledVector(this.right, (Math.random() * 2 - 1) * 0.6 * halfWidth)
+      .addScaledVector(this.up, (-0.05 + Math.random() * 0.5) * halfHeight);
     if (!hammer.borrow(entry)) return false;
     // Already head first toward us, so it doesn't swing round as it comes.
     hammer.teleport(entry, this.tmp.subVectors(hover, entry));
@@ -1334,6 +1355,7 @@ export class BlackHoleInfall {
       exitFrom: new THREE.Vector3(),
       exitControl: new THREE.Vector3(),
       exit: new THREE.Vector3(),
+      exitAway: false,
       trail: [{ t: 0, at: entry.clone() }],
       longest: 0,
       zap: null,
@@ -1404,13 +1426,15 @@ export class BlackHoleInfall {
       precessAxis: new THREE.Vector3().randomDirection(),
       precess: 0,
       home,
-      pathFrom: hold.clone(),
+      pathFrom: pull.clone(),
       // Hugs the moon, not Mjolnir's circle: that circle sits near the camera and a tube that wide fills the screen.
       pathRadius: moonRadius * PATH_HUG,
       speed: MOON_HURL_SPEED * (1 + Math.random() * 0.6),
       boost: 0.5 + Math.random(),
       released: false,
       after: new THREE.Vector3(),
+      settle: new THREE.Vector3(),
+      settleLeft: 0,
     };
     r.zap = target;
     r.zapLife = ZAP_S;
@@ -1421,7 +1445,6 @@ export class BlackHoleInfall {
   private windupPoints(mt: MoonThrow, u: number, at: THREE.Vector3) {
     // Out of the hole on an easing curve: slow to break free, fast across, settling near us.
     const center = this.tmp.copy(mt.hold).lerp(mt.pull, THREE.MathUtils.smootherstep(Math.min(1, u * 1.15), 0, 1));
-    if (!mt.released) mt.pathFrom.copy(center);
     const away = this.lastCamera ? center.distanceTo(this.lastCamera.position) : 0;
     const radius = Math.max(mt.minRadius, away * mt.radiusShare) * (1 - 0.25 * u);
     const c = Math.cos(mt.angle);
@@ -1566,8 +1589,8 @@ export class BlackHoleInfall {
     const uniforms = this.pathUniforms;
     uniforms.uTime.value += dt;
     let opacity = 0;
-    if (mt && r && (r.phase === "windup" || r.phase === "hurl")) {
-      const u = r.phase === "windup" ? Math.min(1, r.phaseTime / mt.windS) : 1;
+    if (mt && r && r.phase === "windup" && !mt.released) {
+      const u = Math.min(1, r.phaseTime / mt.windS);
       uniforms.uReach.value = THREE.MathUtils.smoothstep(u, PATH_FROM, PATH_FULL);
       uniforms.uPace.value = 1 + 3 * u * u;
       opacity = THREE.MathUtils.smoothstep(u, PATH_FROM - 0.05, PATH_FROM + 0.1);
@@ -1642,13 +1665,26 @@ export class BlackHoleInfall {
     r.exitFrom.copy(at);
     r.exitControl.copy(at).addScaledVector(this.orbitTangent(angle, this.tmp), r.radius * 1.1);
     if (camera) {
+      // A different way out each time: past the camera at any angle round it
+      // (but not down through the Falcon), or off into deep space to one side.
       this.cameraBasis(camera);
-      const side = Math.sign(this.tmp.copy(at).sub(camera.position).dot(this.right)) || 1;
-      r.exit
-        .copy(camera.position)
-        .addScaledVector(this.right, side * (14 + Math.random() * 22))
-        .addScaledVector(this.up, (Math.random() - 0.5) * 16)
-        .addScaledVector(this.forward, -60);
+      r.exitAway = Math.random() < EXIT_AWAY_SHARE;
+      if (r.exitAway) {
+        const side = Math.random() < 0.5 ? -1 : 1;
+        r.exit
+          .copy(camera.position)
+          .addScaledVector(this.forward, 250 + Math.random() * 300)
+          .addScaledVector(this.right, side * (600 + Math.random() * 300))
+          .addScaledVector(this.up, -50 + Math.random() * 400);
+      } else {
+        const a = THREE.MathUtils.degToRad(-35 + Math.random() * 250);
+        const reach = 16 + Math.random() * 20;
+        r.exit
+          .copy(camera.position)
+          .addScaledVector(this.right, Math.cos(a) * reach)
+          .addScaledVector(this.up, Math.sin(a) * reach * 0.7)
+          .addScaledVector(this.forward, -60);
+      }
     } else {
       r.exit.copy(at);
     }
@@ -1764,6 +1800,10 @@ export class BlackHoleInfall {
         moon.flying = 0;
         // Thrown home, straight down the path it was shown.
         moon.velocity.copy(mt.home).multiplyScalar(mt.speed);
+        // ...from a little off it (it swings against Mjolnir): drawn onto its line.
+        mt.settle.subVectors(mt.pathFrom, moon.holder.position);
+        mt.settle.addScaledVector(mt.home, -mt.settle.dot(mt.home));
+        mt.settleLeft = MOON_SETTLE_S;
         this.pathUniforms.uSurge.value = 0;
         this.pathLinger = PATH_LINGER_S;
         mt.released = true;
@@ -1778,6 +1818,11 @@ export class BlackHoleInfall {
       const mt = r.moon!;
       // It picks up speed for a moment as it goes (some throws more than others).
       mt.target.velocity.multiplyScalar(1 + dt * mt.boost * 0.25);
+      if (mt.settleLeft > 0) {
+        const step = Math.min(dt, mt.settleLeft);
+        mt.target.holder.position.addScaledVector(mt.settle, step / MOON_SETTLE_S);
+        mt.settleLeft -= step;
+      }
       at.copy(hammer.root.position).addScaledVector(mt.after, dt * 60 * (1 + r.phaseTime));
       if (r.story && this.storyStage === 2 && r.phaseTime >= 1.2) this.tell(3, "hope");
       if (r.phaseTime > 2.5) hammer.setBorrowHidden(true);
