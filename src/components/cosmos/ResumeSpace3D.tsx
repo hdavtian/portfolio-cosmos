@@ -264,13 +264,19 @@ type ShipLabelMark = {
 };
 
 /**
- * HD-28: the Event Horizon's story, once a visit. Each line fades in, stays,
- * then fades slowly (over the back half of its seconds).
+ * HD-28: the Event Horizon's story. Each line fades in, stays, then fades
+ * slowly (over the back half of its seconds); `sub` is a smaller line under it.
  */
-const BLACK_HOLE_STORY: Record<RescueStoryBeat, { text: string; seconds: number }> = {
-  lost: { text: "All is lost…", seconds: 11 },
-  mjolnir: { text: "Mighty Mjolnir…\ncan you save them?", seconds: 10 },
+const BLACK_HOLE_STORY: Record<RescueStoryBeat, { text: string; sub?: string; seconds: number; script?: boolean }> = {
+  lost: {
+    text: "All is lost…",
+    sub: "Our project screenshots are falling into the black hole…\nbeing forgotten…",
+    seconds: 12,
+  },
+  mjolnir: { text: "Magical Uru hammer of Thor…\ncan you help us?", seconds: 9 },
   hope: { text: "Never lose hope.", seconds: 11 },
+  // The lighter note after it, handwritten.
+  moral: { text: "Always save screenshots of your work!", seconds: 9, script: true },
 };
 const ABOUT_MEMORY_SQUARE_NAV_ID = "memory-squares";
 const ORBITAL_PORTFOLIO_NAV_ID = "orbital-portfolio";
@@ -7757,6 +7763,9 @@ export default function ResumeSpace3D({
   // The Event Horizon's story, a line at a time (once a visit): the pages
   // fall, Mjolnir comes for them, the saved ones fly past.
   const [blackHoleStory, setBlackHoleStory] = useState<{ beat: RescueStoryBeat; key: number } | null>(null);
+  // The visitor's button that summons Mjolnir to the rescue (shown while one can start, once no story line is up).
+  const [mjolnirSummonable, setMjolnirSummonable] = useState(false);
+  const infallRef = useRef<BlackHoleInfall | null>(null);
   const portfolioCoresRef = useRef(portfolioCores);
   portfolioCoresRef.current = portfolioCores;
   const holdShipLogRef = useRef(shipLog);
@@ -7770,6 +7779,8 @@ export default function ResumeSpace3D({
     // Screenshots and copies of the job moons, falling in while we hold.
     const infall = new BlackHoleInfall(BLACK_HOLE_POSITION, BLACK_HOLE_SHADOW_RADIUS);
     scene.add(infall.group);
+    infallRef.current = infall;
+    let summonable = false;
     let infallSourced = false;
     let storyKey = 0;
     let wasInfallActive = false;
@@ -7861,6 +7872,10 @@ export default function ResumeSpace3D({
         infallActive,
         (sceneRef.current.camera as THREE.PerspectiveCamera | undefined) ?? null,
       );
+      if (infall.canSummon !== summonable) {
+        summonable = infall.canSummon;
+        setMjolnirSummonable(summonable);
+      }
       const ship = spaceshipRef.current;
       // A new trip lets go at once: as soon as the ship turns or the autopilot
       // has a target (React's "here" only catches up a moment later, and
@@ -8033,6 +8048,8 @@ export default function ResumeSpace3D({
       if (spaceshipRef.current) spaceshipRef.current.userData.engineBoost = 0;
       strain.dispose();
       infall.dispose();
+      infallRef.current = null;
+      setMjolnirSummonable(false);
       if (composer && haze) {
         composer.removePass(haze);
         haze.dispose();
@@ -25375,10 +25392,120 @@ export default function ResumeSpace3D({
               }`}</style>
             </div>
           )}
+          {mjolnirSummonable && !blackHoleStory && (
+            // A rune stone: a broken slab of rock with the call carved into
+            // it, the carving glowing faintly (Mjolnir's lightning).
+            <div className="mjolnir-stone-wrap">
+              <button
+                type="button"
+                className="mjolnir-stone"
+                onClick={() => {
+                  if (infallRef.current?.summon()) setMjolnirSummonable(false);
+                }}
+              >
+                <span className="mjolnir-stone-runes" aria-hidden="true">
+                  ᛗ ᛃ ᛟ ᛚ ᚾ ᛁ ᚱ ᛫ ᚦ ᛟ ᚱ
+                </span>
+                <span className="mjolnir-stone-words">Summon mighty Mjolnir to help</span>
+                <span className="mjolnir-stone-runes" aria-hidden="true">
+                  ᚺ ᛃ ᚨ ᛚ ᛈ ᛫ ᚢ ᛋ
+                </span>
+                <svg className="mjolnir-stone-cracks" viewBox="0 0 400 100" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 62 L22 58 L31 66 L48 61" />
+                  <path d="M312 0 L318 14 L309 27 L316 38" />
+                  <path d="M400 71 L381 68 L372 77" />
+                  <path d="M128 100 L134 90 L127 83" />
+                </svg>
+              </button>
+              <style>{`
+                .mjolnir-stone-wrap {
+                  position: fixed;
+                  left: 50%;
+                  bottom: 26px;
+                  transform: translateX(-50%);
+                  z-index: 1260;
+                  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 18px rgba(90, 170, 255, 0.18));
+                  animation: mjolnirStoneIn 2s ease-out both;
+                }
+                .mjolnir-stone {
+                  position: relative;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: center;
+                  gap: 3px;
+                  padding: 12px 42px 11px;
+                  border: none;
+                  cursor: pointer;
+                  /* Broken off on every side, no two edges alike. */
+                  clip-path: polygon(2% 18%, 9% 4%, 21% 9%, 33% 0%, 47% 6%, 58% 2%, 71% 8%, 80% 1%, 92% 7%, 99% 22%, 96% 41%, 100% 58%, 97% 79%, 90% 96%, 76% 91%, 63% 100%, 49% 94%, 36% 99%, 24% 93%, 11% 98%, 3% 84%, 0% 63%, 3% 44%);
+                  background:
+                    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+                    radial-gradient(ellipse at 22% 30%, rgba(255, 255, 255, 0.12), transparent 55%),
+                    radial-gradient(ellipse at 78% 75%, rgba(0, 0, 0, 0.35), transparent 60%),
+                    radial-gradient(circle at 64% 22%, rgba(70, 90, 70, 0.25), transparent 30%),
+                    linear-gradient(165deg, #77736b 0%, #5a5750 40%, #45423c 75%, #36342f 100%);
+                  box-shadow: inset 2px 3px 2px rgba(255, 255, 255, 0.14), inset -3px -4px 6px rgba(0, 0, 0, 0.5);
+                  transition: transform 0.25s ease;
+                }
+                .mjolnir-stone:hover { transform: translateY(-2px) scale(1.02); }
+                .mjolnir-stone:focus-visible { outline: 2px solid rgba(140, 205, 255, 0.9); outline-offset: 4px; }
+                .mjolnir-stone-words {
+                  font-family: "Cinzel", "Times New Roman", serif;
+                  font-size: 21px;
+                  font-weight: 700;
+                  letter-spacing: 1.6px;
+                  white-space: nowrap;
+                  /* Cut into the rock: shadowed on its upper edge, caught by light below, lit from within. */
+                  color: #a9d8ff;
+                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 8px rgba(110, 190, 255, 0.55);
+                  animation: mjolnirRuneGlow 2.6s ease-in-out infinite;
+                }
+                .mjolnir-stone-runes {
+                  font-family: "Segoe UI Historic", "Noto Sans Runic", serif;
+                  font-size: 12px;
+                  letter-spacing: 2px;
+                  white-space: nowrap;
+                  color: #2a2824;
+                  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.16), 0 -1px 0 rgba(0, 0, 0, 0.5);
+                }
+                .mjolnir-stone:hover .mjolnir-stone-words {
+                  color: #d4ecff;
+                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 14px rgba(140, 210, 255, 0.95);
+                }
+                .mjolnir-stone-cracks {
+                  position: absolute;
+                  inset: 0;
+                  width: 100%;
+                  height: 100%;
+                  pointer-events: none;
+                }
+                .mjolnir-stone-cracks path {
+                  fill: none;
+                  stroke: rgba(20, 18, 15, 0.75);
+                  stroke-width: 1.4;
+                  vector-effect: non-scaling-stroke;
+                }
+                @keyframes mjolnirStoneIn {
+                  from { opacity: 0; transform: translateX(-50%) translateY(10px); }
+                  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+                }
+                @keyframes mjolnirRuneGlow {
+                  0%, 100% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 6px rgba(110, 190, 255, 0.4); }
+                  50% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 13px rgba(130, 205, 255, 0.85); }
+                }
+              `}</style>
+            </div>
+          )}
           {blackHoleStory && (
             <div
               key={blackHoleStory.key}
-              onAnimationEnd={() => setBlackHoleStory((current) => (current?.key === blackHoleStory.key ? null : current))}
+              onAnimationEnd={() =>
+                setBlackHoleStory((current) => {
+                  if (current?.key !== blackHoleStory.key) return current;
+                  // "Never lose hope" is followed by its lighter note.
+                  return current.beat === "hope" ? { beat: "moral", key: -current.key } : null;
+                })
+              }
               style={{
                 position: "fixed",
                 left: "50%",
@@ -25391,16 +25518,31 @@ export default function ResumeSpace3D({
                 textAlign: "center",
                 lineHeight: 1.14,
                 whiteSpace: "pre-line",
-                color: "rgba(242, 251, 255, 0.99)",
-                textShadow: "0px 0px 24px rgba(96, 203, 255, 0.58)",
-                fontFamily: "Oswald, Montserrat, Arial, sans-serif",
-                fontSize: "clamp(28px, 3.6vw, 50px)",
-                fontWeight: 500,
+                ...(BLACK_HOLE_STORY[blackHoleStory.beat].script
+                  ? {
+                      color: "rgba(255, 238, 206, 0.98)",
+                      textShadow: "0px 0px 18px rgba(255, 186, 96, 0.5)",
+                      fontFamily: "Caveat, 'Segoe Script', cursive",
+                      fontSize: "clamp(32px, 3.9vw, 54px)",
+                      fontWeight: 600,
+                    }
+                  : {
+                      color: "rgba(242, 251, 255, 0.99)",
+                      textShadow: "0px 0px 24px rgba(96, 203, 255, 0.58)",
+                      fontFamily: "Oswald, Montserrat, Arial, sans-serif",
+                      fontSize: "clamp(28px, 3.6vw, 50px)",
+                      fontWeight: 500,
+                    }),
                 letterSpacing: "0.15px",
                 animation: `blackHoleStory ${BLACK_HOLE_STORY[blackHoleStory.beat].seconds}s ease-in-out forwards`,
               }}
             >
               {BLACK_HOLE_STORY[blackHoleStory.beat].text}
+              {BLACK_HOLE_STORY[blackHoleStory.beat].sub && (
+                <div style={{ marginTop: 10, fontSize: "clamp(17px, 1.9vw, 26px)", fontWeight: 400, lineHeight: 1.3 }}>
+                  {BLACK_HOLE_STORY[blackHoleStory.beat].sub}
+                </div>
+              )}
               <style>{`@keyframes blackHoleStory {
                 0% { opacity: 0; }
                 15% { opacity: 1; }
