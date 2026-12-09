@@ -156,3 +156,9 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* On the alternate homepage's yellow "Enter the universe" button: dark ink, like its text. */
+.home-alt__enter .big-screen-tag {
+  border-color: rgba(20, 18, 10, 0.5);
+  color: rgba(20, 18, 10, 0.78);
+}
