@@ -28,7 +28,11 @@ import { addEmberEdges, type EmberUniforms } from "./emberEdges";
  *    of the hole and brings the string out past the camera on flickering
  *    lightning; the pages heal as they follow, fluttering like paper and
  *    whipping on the curves; some rescues slow as the string passes the
- *    camera, to read them. Only pages that were really falling are saved,
+ *    camera, to read them.
+ *  - Or (picked at random, when one is falling) it saves a moon: lightning
+ *    catches it, Mjolnir circles it faster and faster, dragging it toward
+ *    us while it spins and wobbles, then hurls it back out toward where the
+ *    real one is in the solar system. Every throw is a little different. Only pages that were really falling are saved,
  *    and no screenshot (or moon) is ever in play twice.
  *
  * A few at a time (capped). Nothing new starts when not active; anything
@@ -53,8 +57,8 @@ const MOON_REVEAL_AT = 0.6;
  * radius), and circles the hole LAPS times, sinking and faster as it goes,
  * until it freezes at the ring.
  */
-const LAPS = 3;
-/** Once on the orbit it picks up to this many times its joining speed over the first half lap (three laps take about a minute). */
+const LAPS = 5;
+/** Once on the orbit it picks up to this many times its joining speed over the first half lap (five laps take about a minute and a half). */
 const ORBIT_PACE = 2;
 const ORBIT_FROM = 0.55;
 const ORBIT_RADIUS_MIN = 3.0;
@@ -104,6 +108,19 @@ const HOVER_S = 5.5;
 const APPROACH_S = 4.5;
 const CORRAL_LAP_S = 11;
 const EXIT_S = 7;
+/**
+ * Saving a moon: it winds up between these many seconds, circling at its
+ * fastest at these many radians a second, and hurls it at least this fast
+ * (units a second); the moon flies this long before it's gone.
+ */
+const MOON_WIND_MIN_S = 8;
+const MOON_WIND_MAX_S = 12;
+const MOON_SPIN_MIN = 5;
+const MOON_SPIN_MAX = 9;
+const MOON_HURL_SPEED = 220;
+const MOON_FLIGHT_S = 6;
+/** When both are possible, the share of summonses that go for a moon. */
+const MOON_RESCUE_SHARE = 0.5;
 /** It catches a page that comes this close (share of the shadow radius), this often: some get away. */
 const CATCH_DISTANCE = 0.8;
 const CATCH_CHANCE = 0.6;
@@ -156,7 +173,39 @@ export interface FallingMoonSource {
   color: string;
 }
 
-type Mode = "march" | "saved" | "gone";
+/** A moon being saved is "held" while Mjolnir winds it up, then "hurled". */
+type Mode = "march" | "saved" | "held" | "hurled" | "gone";
+
+/** One moon throw: the moon, how it's wound up (each throw varies), and how it's thrown. */
+interface MoonThrow {
+  target: Marcher;
+  /** Where it was caught, and the point near the camera (beside the ship) it's hauled out to as it winds up. */
+  hold: THREE.Vector3;
+  pull: THREE.Vector3;
+  /** The plane Mjolnir circles in (two axes in it) and which way round. */
+  a: THREE.Vector3;
+  b: THREE.Vector3;
+  way: number;
+  /** Circle size (share of its distance from the camera, so it reads on screen; at least minRadius), wind-up length (s), top speed (rad/s), how hard the moon swings. */
+  radiusShare: number;
+  minRadius: number;
+  windS: number;
+  spinTop: number;
+  swing: number;
+  angle: number;
+  /** The moon's own spin, about an axis that precesses (the gyration). */
+  spin: number;
+  spinAxis: THREE.Vector3;
+  precessAxis: THREE.Vector3;
+  precess: number;
+  /** Toward the real moon, and the throw: how fast, how it picks up. */
+  home: THREE.Vector3;
+  speed: number;
+  boost: number;
+  released: boolean;
+  /** Mjolnir's way out after the throw. */
+  after: THREE.Vector3;
+}
 
 interface Marcher {
   kind: "shot" | "moon";
@@ -202,6 +251,9 @@ interface Marcher {
   /** Saved: its place in the train, and which way it's moving (it's stretched along that while it heals). */
   slot: number;
   motion: THREE.Vector3;
+  /** Hurled (a moon): its velocity and how long it's been flying. */
+  velocity: THREE.Vector3;
+  flying: number;
 }
 
 const RED = new THREE.Color(1, 0.32, 0.18);
@@ -239,7 +291,10 @@ export class BlackHoleInfall {
   private wasActive = false;
   private loading = false;
   private rescue: {
-    phase: "arrive" | "hover" | "approach" | "corral" | "exit";
+    phase: "arrive" | "hover" | "approach" | "corral" | "exit" | "windup" | "hurl";
+    /** Pages (corral the orbit) or a moon (wind it up and throw it home). */
+    moon: MoonThrow | null;
+    forMoon: boolean;
     time: number;
     phaseTime: number;
     /** Arrive: in from the edge of the view to hover beside the ship; then from there on a curve that joins the orbit moving its way. */
@@ -503,6 +558,8 @@ export class BlackHoleInfall {
       fadeOut: 1,
       slot: 0,
       motion: new THREE.Vector3(0, 1, 0),
+      velocity: new THREE.Vector3(),
+      flying: 0,
     });
     return true;
   }
@@ -554,6 +611,7 @@ export class BlackHoleInfall {
   private advance(m: Marcher, dt: number, camera: THREE.PerspectiveCamera | null): boolean {
     m.age += dt;
     m.fadeIn = Math.min(1, m.fadeIn + dt / 1.5);
+    if (m.mode === "held" || m.mode === "hurled") return this.dressThrownMoon(m, dt);
 
     if (m.mode === "march") {
       // Slow at first (readable), quicker toward the end.
@@ -812,8 +870,10 @@ export class BlackHoleInfall {
     const r = this.rescue;
     const hammer = this.hammer;
     if (r && r.zapLife > 0) r.zapLife -= dt;
-    const leaders =
-      r && (r.phase === "corral" || r.phase === "exit")
+    const moonHeld = r?.moon && (r.phase === "approach" || r.phase === "windup") ? [r.moon.target] : null;
+    const leaders = moonHeld
+      ? moonHeld
+      : r && (r.phase === "corral" || r.phase === "exit")
         ? this.marchers
             .filter((m) => m.mode === "saved" && m.slot < 2 && m.savedFor > PULL_S * 0.6)
             .sort((a, b) => a.slot - b.slot)
@@ -883,9 +943,29 @@ export class BlackHoleInfall {
     );
   }
 
+  /** A moon it could still save: circling, not yet held at the ring. */
+  private catchableMoon(m: Marcher) {
+    return (
+      m.mode === "march" &&
+      m.kind === "moon" &&
+      !!m.capture &&
+      m.age / m.duration >= ORBIT_FROM &&
+      m.swept < LAPS * Math.PI * 2 * 0.85 &&
+      m.freeze === 0
+    );
+  }
+
+  private pagesToSave() {
+    return this.marchers.filter((m) => this.catchable(m)).length >= RESCUE_MIN_IN_ORBIT;
+  }
+
+  private moonsToSave() {
+    return this.marchers.filter((m) => this.catchableMoon(m));
+  }
+
   /**
    * Whether the visitor can summon Mjolnir now: after "all is lost" has
-   * had its moment, with pages circling to save, and Mjolnir free.
+   * had its moment, with pages (or a moon) circling to save, and Mjolnir free.
    */
   get canSummon(): boolean {
     const hammer = this.hammer;
@@ -899,14 +979,16 @@ export class BlackHoleInfall {
       !!hammer &&
       hammer.isLoaded &&
       !hammer.isAway &&
-      this.marchers.filter((m) => this.catchable(m)).length >= RESCUE_MIN_IN_ORBIT
+      (this.pagesToSave() || this.moonsToSave().length > 0)
     );
   }
 
-  /** The visitor's summons: Mjolnir comes (false if it can't now). */
+  /** The visitor's summons: Mjolnir comes for the pages or, at random, a moon (false if it can't now). */
   summon(): boolean {
     if (!this.canSummon || !this.lastCamera) return false;
-    return this.startRescue(this.lastCamera);
+    const moons = this.moonsToSave();
+    const goForMoon = moons.length > 0 && (!this.pagesToSave() || Math.random() < MOON_RESCUE_SHARE);
+    return this.startRescue(this.lastCamera, goForMoon);
   }
 
   /** Where the camera is, as an angle round the hole in the disk's frame. */
@@ -920,11 +1002,10 @@ export class BlackHoleInfall {
     return out.copy(this.diskV).multiplyScalar(Math.cos(angle)).addScaledVector(this.diskU, -Math.sin(angle));
   }
 
-  private startRescue(camera: THREE.PerspectiveCamera): boolean {
+  private startRescue(camera: THREE.PerspectiveCamera, forMoon = false): boolean {
     const hammer = this.hammer;
     if (!hammer || !hammer.isLoaded || hammer.isAway || !this.diskNormal) return false;
-    const circling = this.marchers.filter((m) => this.catchable(m));
-    if (circling.length < RESCUE_MIN_IN_ORBIT) return false;
+    if (forMoon ? this.moonsToSave().length === 0 : !this.pagesToSave()) return false;
     const entry = this.edgePoint(camera, new THREE.Vector3(), 4, 18);
     if (!hammer.borrow(entry)) return false;
     // It hovers in front, off to the side it came in from, beside the ship.
@@ -938,6 +1019,8 @@ export class BlackHoleInfall {
 
     this.rescue = {
       phase: "arrive",
+      moon: null,
+      forMoon,
       time: 0,
       phaseTime: 0,
       entry,
@@ -964,7 +1047,126 @@ export class BlackHoleInfall {
       // The first rescue of a visit ends with "never lose hope".
       story: this.storyStage < 3,
     };
-    this.planLane(camera);
+    if (!forMoon) this.planLane(camera);
+    return true;
+  }
+
+  // ── Saving a moon ─────────────────────────────────────────────
+  //
+  // Lightning catches it as Mjolnir leaves its hover, and holds it. Mjolnir
+  // flies to it and circles it, faster and faster, dragging it toward us,
+  // while it spins up and wobbles (its axis precessing: gyration) and
+  // swings against the pull. Once it's at speed, it lets go the moment it's
+  // swinging the right way, and the moon flies back out toward where the
+  // real one is in the solar system.
+
+  /** Catches a moon (picked at random) and plans this throw, each a little different. */
+  private catchMoon(camera: THREE.PerspectiveCamera | null): boolean {
+    const r = this.rescue!;
+    const moons = this.moonsToSave();
+    if (moons.length === 0 || !camera) return false;
+    const target = moons[Math.floor(Math.random() * moons.length)];
+    target.mode = "held";
+    const hold = target.holder.position.clone();
+    const geometry = target.body.geometry;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const moonRadius = (geometry.boundingSphere?.radius ?? 1) * target.body.scale.x * 0.7;
+    // Hauled right out of the hole to near us: off to one side, above the
+    // ship, about a dozen of its own widths away (big on screen).
+    this.cameraBasis(camera);
+    const pull = camera.position
+      .clone()
+      .addScaledVector(this.forward, moonRadius * (12 + Math.random() * 5))
+      .addScaledVector(this.right, (Math.random() < 0.5 ? -1 : 1) * moonRadius * (3.6 + Math.random() * 2))
+      .addScaledVector(this.up, moonRadius * (0.6 + Math.random() * 1.4));
+    // Its plane: open to the camera, tilted a random amount, so the circle reads.
+    const normal = this.forward
+      .clone()
+      .negate()
+      .lerp(this.tmp.randomDirection(), 0.2 + Math.random() * 0.5)
+      .normalize();
+    const a = new THREE.Vector3().crossVectors(normal, this.up).normalize();
+    if (a.lengthSq() < 1e-6) a.copy(this.right);
+    const b = new THREE.Vector3().crossVectors(normal, a).normalize();
+    const home = new THREE.Vector3();
+    (target.source as THREE.Object3D).getWorldPosition(home);
+    home.sub(hold).normalize();
+    r.moon = {
+      target,
+      hold,
+      pull,
+      a,
+      b,
+      way: Math.random() < 0.5 ? 1 : -1,
+      radiusShare: 0.1 + Math.random() * 0.07,
+      minRadius: moonRadius * 1.8,
+      windS: MOON_WIND_MIN_S + Math.random() * (MOON_WIND_MAX_S - MOON_WIND_MIN_S),
+      spinTop: MOON_SPIN_MIN + Math.random() * (MOON_SPIN_MAX - MOON_SPIN_MIN),
+      swing: 0.5 + Math.random() * 0.9,
+      angle: Math.random() * Math.PI * 2,
+      spin: 0,
+      spinAxis: new THREE.Vector3().randomDirection(),
+      precessAxis: new THREE.Vector3().randomDirection(),
+      precess: 0,
+      home,
+      speed: MOON_HURL_SPEED * (1 + Math.random() * 0.6),
+      boost: 0.5 + Math.random(),
+      released: false,
+      after: new THREE.Vector3(),
+    };
+    r.zap = target;
+    r.zapLife = ZAP_S;
+    return true;
+  }
+
+  /** Where Mjolnir is on its circle round the held moon, and where the moon swings to (against it). */
+  private windupPoints(mt: MoonThrow, u: number, at: THREE.Vector3) {
+    // Out of the hole on an easing curve: slow to break free, fast across, settling near us.
+    const center = this.tmp.copy(mt.hold).lerp(mt.pull, THREE.MathUtils.smootherstep(Math.min(1, u * 1.15), 0, 1));
+    const away = this.lastCamera ? center.distanceTo(this.lastCamera.position) : 0;
+    const radius = Math.max(mt.minRadius, away * mt.radiusShare) * (1 - 0.25 * u);
+    const c = Math.cos(mt.angle);
+    const s = Math.sin(mt.angle);
+    at.copy(center).addScaledVector(mt.a, c * radius).addScaledVector(mt.b, s * radius);
+    // The moon swings round against it, wider as it picks up speed (a hammer thrower's lean).
+    const lean = radius * (0.06 + 0.3 * u * mt.swing);
+    mt.target.holder.position.copy(center).addScaledVector(mt.a, -c * lean).addScaledVector(mt.b, -s * lean);
+  }
+
+  /** A held or hurled moon: healing, spinning (its axis precessing), flying home and fading. */
+  private dressThrownMoon(m: Marcher, dt: number): boolean {
+    const mt = this.rescue?.moon?.target === m ? this.rescue.moon : null;
+    if (m.mode === "held" && !mt) {
+      // Its rescue was called off: it drifts away and fades.
+      m.mode = "hurled";
+      m.velocity.set(0, 0, 0);
+    }
+    if (m.mode === "hurled") {
+      m.flying += dt;
+      m.holder.position.addScaledVector(m.velocity, dt);
+      if (m.flying > MOON_FLIGHT_S) return false;
+    }
+    // Healing: its size and colors back, unstretched.
+    m.size += (Math.max(m.size, 0.7) - m.size) * (1 - Math.exp(-dt * 0.8));
+    m.holder.quaternion.identity();
+    m.holder.scale.setScalar(m.size);
+    // Spinning up, and the axis wanders (precesses), more as it speeds up.
+    const pace = mt ? THREE.MathUtils.clamp(mt.spin / 40, 0, 1) : 1;
+    if (mt) {
+      mt.precess += dt * (0.8 + 3 * pace);
+      const axis = this.tmp.copy(mt.spinAxis).applyAxisAngle(mt.precessAxis, mt.precess).normalize();
+      this.wobbleQuat.setFromAxisAngle(axis, mt.spin);
+      m.body.quaternion.copy(this.wobbleQuat);
+    } else {
+      m.body.rotateY(dt * 6);
+    }
+    const fade = m.mode === "hurled" ? 1 - THREE.MathUtils.smoothstep(m.flying, MOON_FLIGHT_S * 0.55, MOON_FLIGHT_S) : 1;
+    const heal = m.mode === "hurled" ? 1 : THREE.MathUtils.clamp(pace * 1.5, 0, 1);
+    m.materials.forEach((material, i) => {
+      material.opacity = fade;
+      const color = (material as THREE.MeshBasicMaterial).color;
+      if (color) color.copy(m.baseColors[i]).lerp(RED, (1 - heal) * 0.5);
+    });
     return true;
   }
 
@@ -1067,8 +1269,9 @@ export class BlackHoleInfall {
     const hammer = this.hammer;
     r.time += dt;
     r.phaseTime += dt;
-    const done = r.phase === "exit" && r.phaseTime > EXIT_S + r.longest + 3;
-    const notYetAtWork = r.phase === "arrive" || r.phase === "hover" || r.phase === "approach";
+    const done =
+      (r.phase === "exit" && r.phaseTime > EXIT_S + r.longest + 3) || (r.phase === "hurl" && r.phaseTime > 4);
+    const notYetAtWork = r.phase === "arrive" || r.phase === "hover" || (r.phase === "approach" && !r.moon);
     if (done || r.time > 100 || !hammer || !hammer.isLoaded || (!active && notYetAtWork)) {
       hammer?.release();
       this.rescue = null;
@@ -1093,8 +1296,55 @@ export class BlackHoleInfall {
         r.phase = "approach";
         r.phaseTime = 0;
         r.entry.copy(at);
-        this.planLane(camera);
+        // A moon: lightning catches it now (if one's still there); else the pages.
+        if (!(r.forMoon && this.catchMoon(camera))) this.planLane(camera);
       }
+    } else if (r.phase === "approach" && r.moon) {
+      // Out to the held moon, to the start of its circle.
+      const mt = r.moon;
+      const u = Math.min(1, r.phaseTime / APPROACH_S);
+      this.windupPoints(mt, 0, this.pathTarget);
+      at.copy(r.entry).lerp(this.pathTarget, 1 - (1 - u) ** 1.6);
+      if (u >= 1) {
+        r.phase = "windup";
+        r.phaseTime = 0;
+      }
+    } else if (r.phase === "windup") {
+      // Round and round it, faster and faster; it lets go when the moon swings the right way.
+      const mt = r.moon!;
+      const u = Math.min(1, r.phaseTime / mt.windS);
+      const omega = 1.2 + (mt.spinTop - 1.2) * u ** 1.6;
+      mt.angle += omega * mt.way * dt;
+      mt.spin += dt * (0.6 + 14 * u * u);
+      this.windupPoints(mt, u, at);
+      // The moon's way round (it swings against Mjolnir): the tangent at its spot.
+      const tangent = this.tmp
+        .copy(mt.a)
+        .multiplyScalar(Math.sin(mt.angle))
+        .addScaledVector(mt.b, -Math.cos(mt.angle))
+        .multiplyScalar(mt.way);
+      const aimed = tangent.dot(mt.home) > 0.6;
+      if (u >= 1 && (aimed || r.phaseTime > mt.windS + 3)) {
+        const moon = mt.target;
+        moon.mode = "hurled";
+        moon.flying = 0;
+        // Thrown home: mostly along its aim, with the swing's own direction in it.
+        moon.velocity.copy(mt.home).multiplyScalar(mt.speed).addScaledVector(tangent, mt.speed * 0.25);
+        mt.released = true;
+        mt.after.copy(tangent).negate().addScaledVector(mt.home, -0.3).normalize();
+        r.zap = moon;
+        r.zapLife = ZAP_S;
+        r.phase = "hurl";
+        r.phaseTime = 0;
+      }
+    } else if (r.phase === "hurl") {
+      // Spent, it flies off the other way and is gone.
+      const mt = r.moon!;
+      // It picks up speed for a moment as it goes (some throws more than others).
+      mt.target.velocity.multiplyScalar(1 + dt * mt.boost * 0.25);
+      at.copy(hammer.root.position).addScaledVector(mt.after, dt * 60 * (1 + r.phaseTime));
+      if (r.story && this.storyStage === 2 && r.phaseTime >= 1.2) this.tell(3, "hope");
+      if (r.phaseTime > 2.5) hammer.setBorrowHidden(true);
     } else if (r.phase === "approach") {
       // From beside the ship, joining the orbit already moving its way.
       const u = Math.min(1, r.phaseTime / APPROACH_S);

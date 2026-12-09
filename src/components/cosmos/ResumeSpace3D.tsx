@@ -270,7 +270,7 @@ type ShipLabelMark = {
 const BLACK_HOLE_STORY: Record<RescueStoryBeat, { text: string; sub?: string; seconds: number; script?: boolean }> = {
   lost: {
     text: "All is lost…",
-    sub: "Our project screenshots are falling into the black hole…\nbeing forgotten…",
+    sub: "Our previous work is being forgotten…\nfalling into the abyss for all eternity…",
     seconds: 12,
   },
   mjolnir: { text: "Magical Uru hammer of Thor…\ncan you help us?", seconds: 9 },
@@ -25394,7 +25394,7 @@ export default function ResumeSpace3D({
           )}
           {mjolnirSummonable && !blackHoleStory && (
             // A rune stone: a broken slab of rock with the call carved into
-            // it, the carving glowing faintly (Mjolnir's lightning).
+            // it, the carving glowing gold and red, floating like a small asteroid.
             <div className="mjolnir-stone-wrap">
               <button
                 type="button"
@@ -25421,11 +25421,16 @@ export default function ResumeSpace3D({
                 .mjolnir-stone-wrap {
                   position: fixed;
                   left: 50%;
-                  bottom: 26px;
+                  bottom: 40px;
                   transform: translateX(-50%);
                   z-index: 1260;
-                  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 18px rgba(90, 170, 255, 0.18));
-                  animation: mjolnirStoneIn 2s ease-out both;
+                  /* A small asteroid adrift: a deep shadow behind it, the disk's warm light on its rim. */
+                  filter:
+                    drop-shadow(0 0 1.5px rgba(255, 196, 130, 0.6))
+                    drop-shadow(0 4px 4px rgba(0, 0, 0, 0.6))
+                    drop-shadow(0 18px 16px rgba(0, 0, 0, 0.8))
+                    drop-shadow(0 0 26px rgba(255, 110, 50, 0.16));
+                  animation: mjolnirStoneIn 2s ease-out both, mjolnirStoneFloat 7s ease-in-out 2s infinite;
                 }
                 .mjolnir-stone {
                   position: relative;
@@ -25445,19 +25450,17 @@ export default function ResumeSpace3D({
                     radial-gradient(circle at 64% 22%, rgba(70, 90, 70, 0.25), transparent 30%),
                     linear-gradient(165deg, #77736b 0%, #5a5750 40%, #45423c 75%, #36342f 100%);
                   box-shadow: inset 2px 3px 2px rgba(255, 255, 255, 0.14), inset -3px -4px 6px rgba(0, 0, 0, 0.5);
-                  transition: transform 0.25s ease;
                 }
-                .mjolnir-stone:hover { transform: translateY(-2px) scale(1.02); }
-                .mjolnir-stone:focus-visible { outline: 2px solid rgba(140, 205, 255, 0.9); outline-offset: 4px; }
+                .mjolnir-stone:focus-visible { outline: 2px solid rgba(255, 196, 110, 0.9); outline-offset: 4px; }
                 .mjolnir-stone-words {
                   font-family: "Cinzel", "Times New Roman", serif;
                   font-size: 21px;
                   font-weight: 700;
                   letter-spacing: 1.6px;
                   white-space: nowrap;
-                  /* Cut into the rock: shadowed on its upper edge, caught by light below, lit from within. */
-                  color: #a9d8ff;
-                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 8px rgba(110, 190, 255, 0.55);
+                  /* Cut into the rock and lit from within: gold, its edges glowing red like hot metal. */
+                  color: #ffd98a;
+                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 3px rgba(255, 170, 60, 0.9), 0 0 9px rgba(225, 50, 20, 0.7), 0 0 18px rgba(200, 30, 10, 0.35);
                   animation: mjolnirRuneGlow 2.6s ease-in-out infinite;
                 }
                 .mjolnir-stone-runes {
@@ -25469,8 +25472,9 @@ export default function ResumeSpace3D({
                   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.16), 0 -1px 0 rgba(0, 0, 0, 0.5);
                 }
                 .mjolnir-stone:hover .mjolnir-stone-words {
-                  color: #d4ecff;
-                  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.2), 0 0 14px rgba(140, 210, 255, 0.95);
+                  /* Hovered, the letters sizzle: a quick, uneven crackle of heat along their edges. */
+                  color: #ffe9b8;
+                  animation: mjolnirSizzle 0.42s steps(1, end) infinite;
                 }
                 .mjolnir-stone-cracks {
                   position: absolute;
@@ -25490,8 +25494,22 @@ export default function ResumeSpace3D({
                   to { opacity: 1; transform: translateX(-50%) translateY(0); }
                 }
                 @keyframes mjolnirRuneGlow {
-                  0%, 100% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 6px rgba(110, 190, 255, 0.4); }
-                  50% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 13px rgba(130, 205, 255, 0.85); }
+                  0%, 100% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 2px rgba(255, 170, 60, 0.75), 0 0 7px rgba(225, 50, 20, 0.5), 0 0 14px rgba(200, 30, 10, 0.2); }
+                  50% { text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 4px rgba(255, 180, 70, 1), 0 0 11px rgba(235, 55, 20, 0.85), 0 0 22px rgba(210, 35, 10, 0.45); }
+                }
+                @keyframes mjolnirSizzle {
+                  0% { color: #ffe9b8; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.5px 0 3px rgba(255, 200, 90, 1), -0.5px 0 10px rgba(240, 60, 20, 0.9), 0 -1px 20px rgba(220, 40, 10, 0.5); }
+                  14% { color: #fff3d6; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), -0.5px 0.5px 2px rgba(255, 230, 150, 1), 0.6px -0.4px 7px rgba(255, 90, 30, 1), 0 0 16px rgba(230, 50, 15, 0.6); }
+                  29% { color: #ffd98a; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 0 4px rgba(255, 170, 60, 0.8), 0.4px 0.6px 12px rgba(225, 45, 15, 0.75), 0 0 24px rgba(200, 30, 10, 0.4); }
+                  43% { color: #ffeec4; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.7px -0.3px 2px rgba(255, 220, 120, 1), -0.6px 0.4px 9px rgba(250, 70, 25, 0.95), 0 0 18px rgba(225, 40, 10, 0.55); }
+                  57% { color: #ffe0a0; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), -0.4px 0 3px rgba(255, 185, 80, 0.95), 0 0.5px 11px rgba(235, 55, 20, 0.85), 0 0 22px rgba(210, 35, 10, 0.5); }
+                  71% { color: #fff6e0; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0 -0.5px 2px rgba(255, 240, 170, 1), 0.5px 0 8px rgba(255, 95, 35, 1), -0.5px 0 15px rgba(230, 50, 15, 0.65); }
+                  86% { color: #ffd98a; text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.85), 0.3px 0.3px 4px rgba(255, 175, 65, 0.85), -0.4px -0.4px 12px rgba(225, 45, 15, 0.8), 0 0 24px rgba(205, 30, 10, 0.45); }
+                }
+                /* Adrift, going nowhere: a slow bob and tilt. */
+                @keyframes mjolnirStoneFloat {
+                  0%, 100% { transform: translateX(-50%) translateY(0) rotate(-0.6deg); }
+                  50% { transform: translateX(-50%) translateY(-6px) rotate(0.5deg); }
                 }
               `}</style>
             </div>
