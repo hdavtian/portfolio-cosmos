@@ -599,8 +599,8 @@ const ANOMALIES: AnomalyDef[] = [
 ];
 
 /** HD-28: the lensing pass is gone this close to the real black hole, full from LENS_FADE_FAR. */
-const LENS_FADE_NEAR = 8000;
-const LENS_FADE_FAR = 14000;
+export const LENS_FADE_NEAR = 8000;
+export const LENS_FADE_FAR = 14000;
 
 export class UniverseBackdrop {
   readonly group = new THREE.Group();
@@ -791,6 +791,11 @@ export class UniverseBackdrop {
     for (const { mesh, def } of this.anomalies) {
       if (def.kind === 2) mesh.visible = !target;
     }
+  }
+
+  /** HD-28: the baked sky (a cubemap by world direction), for bending it around the black hole. */
+  get skyTexture(): THREE.Texture {
+    return this.skyTarget.texture;
   }
 
   /** Where lightspeed state and heading come from (read once per frame). */

@@ -17511,6 +17511,7 @@ export default function ResumeSpace3D({
     scene.add(blackHole.group);
     blackHoleRef.current = blackHole;
     universeBackdrop.setLensTarget({ position: blackHole.position, coreRadius: blackHole.shadowRadius });
+    blackHole.setSky(universeBackdrop.skyTexture); // HD-28: black hole — bends the sky up close
     // Warp tunnel: same "at lightspeed" test as the legacy streaks, along the
     // Falcon's heading (its +Z).
     const universeTravelDirection = new THREE.Vector3();
