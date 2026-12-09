@@ -4,6 +4,7 @@ import { CINEMATIC_PATH } from "../../../app/cinematic/keepAlive";
 import { FILM_PATH } from "../../../app/film/FilmHost";
 import { trackEvent } from "../../../lib/analytics";
 import { prefetchCinematic } from "../lib/cinematicPrefetch";
+import { BestOnDesktopTag } from "../../../components/ui/BigScreenNote";
 import {
   drawCover,
   drawGlitch,
@@ -170,7 +171,10 @@ function FeatureCard({ feature }: { feature: (typeof FEATURES)[number] }) {
         </span>
       </span>
       <span className="showcase-feature__text">
-        <span className="showcase-feature__title">{feature.title}</span>
+        <span className="showcase-feature__title">
+          {feature.title}
+          <BestOnDesktopTag />
+        </span>
         <span className="showcase-feature__note">{feature.note}</span>
         <span className="showcase-feature__cta">
           {feature.cta}

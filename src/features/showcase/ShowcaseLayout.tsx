@@ -15,6 +15,7 @@ import { BackdropTintContext } from "./lib/backdropTint";
 import { selectHasCredits } from "./lib/credits";
 import { useShowcaseProjects } from "./lib/useShowcaseProjects";
 import { SourceMarkedName } from "../../components/ui/SourceMarkedName";
+import { BestOnDesktopTag, BigScreenNote } from "../../components/ui/BigScreenNote";
 import { startShipImageFx } from "./lib/shipImageFx";
 import "../../styles/ship-image-fx.css";
 
@@ -90,6 +91,7 @@ function ShowcaseNav() {
           }}
         >
           Universe
+          <BestOnDesktopTag compact />
         </NavLink>
         <NavLink
           to={FILM_PATH}
@@ -101,6 +103,7 @@ function ShowcaseNav() {
           }}
         >
           Tech Progression
+          <BestOnDesktopTag compact />
         </NavLink>
         {/* HD-23: Résumé and Contact live in the footer only, with the rest of
             the links. */}
@@ -307,6 +310,9 @@ export function ShowcaseLayout() {
         {onCinematic || onFilm ? null : <ShowcaseFooter />}
         <AwwwardsBadge />
         <FilmHost />
+        {/* On a phone: the universe and the film are best on a computer (keyed, so each has its own). */}
+        {onCinematic ? <BigScreenNote key="universe" experience="universe" /> : null}
+        {onFilm ? <BigScreenNote key="film" experience="film" /> : null}
       </div>
     </BackdropTintContext.Provider>
   );
