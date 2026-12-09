@@ -45,9 +45,23 @@ const MOON_REVEAL_AT = 0.6;
 const ORBIT_FROM = 0.55;
 const ORBIT_RADIUS_MIN = 3.0;
 const ORBIT_RADIUS_MAX = 4.2;
-/** Tidal stretch toward the hole: 1 + this * (shadow / r)^TIDE_POWER. */
+/** Tidal stretch toward the hole: 1 + this * (shadow / r)^TIDE_POWER, at most TIDE_MAX. */
 const TIDE = 5;
 const TIDE_POWER = 2.5;
+const TIDE_MAX = 3.2;
+/**
+ * Once far off, a page stops shrinking on screen: it keeps at least this
+ * width for its distance from the camera (about 40 px on a laptop screen),
+ * so it can be watched circling the disk.
+ */
+const SEEN_WIDTH_PER_DISTANCE = 0.045;
+/**
+ * The end, as seen from outside: it never quite crosses. It slows as it
+ * nears the photon ring (sinking and circling), settles just outside it,
+ * and reddens and fades there over FREEZE_S.
+ */
+const RING_RADIUS = 1.1;
+const FREEZE_S = 5;
 /** The disk's warm light on pages near it. */
 const WARM = new THREE.Color(1.0, 0.7, 0.45);
 /** Seconds between rescues (random in this range), and how many it saves. */
@@ -117,6 +131,8 @@ interface Marcher {
   orbitAngle: number;
   orbitHeight: number;
   orbitSpeed: number;
+  /** 0..1 through the end: held at the ring, reddening, fading. */
+  freeze: number;
   duration: number;
   age: number;
   progress: number;
@@ -383,6 +399,7 @@ export class BlackHoleInfall {
       orbitAngle,
       orbitHeight,
       orbitSpeed,
+      freeze: 0,
       duration,
       age: 0,
       progress: 0,
@@ -445,6 +462,11 @@ export class BlackHoleInfall {
       if (m.capture) this.spiral(m, dt);
       else bezier(m.from, m.via, this.center, m.progress, m.holder.position);
       m.size = SIZE_AT_EDGE + (1 - SIZE_AT_EDGE) * (1 - THREE.MathUtils.smoothstep(m.progress, 0.25, 1)) ** 0.9;
+      // Far off, it keeps a size you can see (a page; moons are big enough).
+      if (m.capture && m.kind === "shot" && camera) {
+        const seen = (SEEN_WIDTH_PER_DISTANCE * m.holder.position.distanceTo(camera.position)) / m.body.scale.x;
+        m.size = Math.max(m.size, seen * (1 - 0.3 * m.freeze));
+      }
       if (m.surface && !m.replayed && m.progress >= MOON_REVEAL_AT) {
         m.replayed = true;
         m.surface.replay();
@@ -471,12 +493,13 @@ export class BlackHoleInfall {
 
     const r = m.holder.position.distanceTo(this.center);
     if ((m.mode === "march" && r < this.shadowRadius * 1.02) || m.age > 140) return false;
+    if (m.freeze >= 1) return false;
 
     if (m.mode === "saved") return this.dressSaved(m, r, camera);
 
     // Near the edge: stretched toward the hole, squeezed across, reddened, fading.
     const closeness = this.shadowRadius / r;
-    const stretch = 1 + TIDE * closeness ** TIDE_POWER;
+    const stretch = Math.min(TIDE_MAX, 1 + TIDE * closeness ** TIDE_POWER);
     this.tmp.copy(this.center).sub(m.holder.position).normalize();
     const squeeze = 1 / Math.sqrt(stretch);
     m.holder.quaternion.setFromUnitVectors(Y, this.tmp);
@@ -501,13 +524,19 @@ export class BlackHoleInfall {
     } else {
       m.body.rotation.set(m.wobble.x + m.age * 0.05, m.wobble.y + m.age * 0.08, 0);
     }
-    const fade = THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
-    const redden = 1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5);
+    // Spiraling ones fade as they freeze at the ring; the others near the edge.
+    const fade = m.capture
+      ? 1 - THREE.MathUtils.smoothstep(m.freeze, 0.15, 1)
+      : THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.05, this.shadowRadius * 2.2);
+    const redden = Math.max(
+      1 - THREE.MathUtils.smoothstep(r, this.shadowRadius * 1.3, this.shadowRadius * 3.5),
+      m.freeze,
+    );
     m.materials.forEach((material, i) => {
       material.opacity = m.fadeIn * fade * m.fadeOut;
       const color = (material as THREE.MeshBasicMaterial).color;
       if (!color) return;
-      color.copy(m.baseColors[i]).lerp(RED, redden * 0.8).multiplyScalar(0.35 + 0.65 * fade);
+      color.copy(m.baseColors[i]).lerp(RED, redden * (0.8 + 0.15 * m.freeze)).multiplyScalar(0.35 + 0.65 * fade);
       // The disk's warm light, stronger near it and when a hot spot flares
       // (moons are lit by the real light already).
       if (m.kind === "shot") {
@@ -543,8 +572,14 @@ export class BlackHoleInfall {
       return;
     }
     const s = Math.min(1, (t - ORBIT_FROM) / (1 - ORBIT_FROM));
-    const radius = m.orbitRadius - (m.orbitRadius - this.shadowRadius * 0.98) * s ** 1.4;
-    m.orbitAngle += m.orbitSpeed * (m.orbitRadius / radius) ** 1.5 * dt;
+    // Sinking slows as it nears the ring (it never quite gets there)...
+    const ring = this.shadowRadius * RING_RADIUS;
+    const radius = m.orbitRadius - (m.orbitRadius - ring) * (1 - (1 - s) ** 2.2);
+    // ...and so does its circling: faster inward (Kepler), then held back
+    // near the ring, almost still once it's there.
+    m.freeze = Math.min(1, Math.max(0, (m.age - m.duration) / FREEZE_S));
+    const held = (1 - 0.85 * THREE.MathUtils.smoothstep(s, 0.55, 1)) * (1 - m.freeze);
+    m.orbitAngle += m.orbitSpeed * (m.orbitRadius / radius) ** 1.5 * held * dt;
     this.orbitPoint(radius, m.orbitAngle, m.orbitHeight * (1 - s) ** 2, m.holder.position);
   }
 
@@ -737,6 +772,7 @@ export class BlackHoleInfall {
         orbitAngle: 0,
         orbitHeight: 0,
         orbitSpeed: 0,
+        freeze: 0,
         duration: 1,
         age: 0,
         progress: 0,
