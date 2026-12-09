@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { attachMoonSurface, type MoonSurfaceController } from "../moonSurface";
+import { addEmberEdges, type EmberUniforms } from "./emberEdges";
 
 /**
  * HD-28: while the Falcon holds at the Event Horizon, project screenshots
@@ -15,7 +16,9 @@ import { attachMoonSurface, type MoonSurfaceController } from "../moonSurface";
  *    the real moons stay where they are.
  *  - Past the middle of the way they join the disk's orbit and circle the
  *    hole three times, the disk's way, sinking and smaller each lap, then
- *    freeze at the photon ring, redden and fade: lost.
+ *    freeze at the photon ring, redden and fade: lost. A screenshot's
+ *    edges catch as it nears the disk, glowing like embers, and burn
+ *    inward lap by lap (emberEdges.ts).
  *  - Every so often Mjolnir rescues some of them, for real: it joins the
  *    orbit, faster than they go, and circles the hole once, corralling; each
  *    page it passes close to is (mostly) pulled off its orbit with a crack
@@ -76,6 +79,18 @@ const RING_RADIUS = 1.1;
 const FREEZE_S = 5;
 /** The disk's warm light on pages near it. */
 const WARM = new THREE.Color(1.0, 0.7, 0.45);
+/**
+ * Ember edges: the rim starts to glow within EMBER_HEAT_FROM shadow radii
+ * of the hole, hottest by EMBER_HEAT_TO; on the orbit it burns in from the
+ * edges, to EMBER_BURN_BY_RING of the way to the middle by the ring and on
+ * by EMBER_BURN_FROZEN more as it freezes there. The rim is kept at least
+ * EMBER_RIM_PX wide on screen so it still reads on a far-off page.
+ */
+const EMBER_HEAT_FROM = 7;
+const EMBER_HEAT_TO = 2.5;
+const EMBER_BURN_BY_RING = 0.5;
+const EMBER_BURN_FROZEN = 0.25;
+const EMBER_RIM_PX = 1.8;
 /** Seconds between rescues (random in this range); one starts only with this many pages in the orbit. */
 const RESCUE_MIN_S = 32;
 const RESCUE_MAX_S = 55;
@@ -147,6 +162,9 @@ interface Marcher {
   materials: THREE.Material[];
   baseColors: THREE.Color[];
   surface: MoonSurfaceController | null;
+  /** A screenshot's burning edges (null for moons), and how burned it was when caught. */
+  ember: EmberUniforms | null;
+  burnAtCatch: number;
   replayed: boolean;
   mode: Mode;
   /** March path (a curve into the black hole) and how far along. */
@@ -452,6 +470,8 @@ export class BlackHoleInfall {
       materials: made.materials,
       baseColors: made.materials.map((m) => ((m as THREE.MeshBasicMaterial).color ?? new THREE.Color(1, 1, 1)).clone()),
       surface: made.surface,
+      ember: made.ember,
+      burnAtCatch: 0,
       replayed: false,
       mode: "march",
       from,
@@ -498,10 +518,11 @@ export class BlackHoleInfall {
       opacity: 0,
       depthWrite: false,
     });
+    const ember = addEmberEdges(material, aspect);
     const body = new THREE.Mesh(this.planeGeometry, material);
     const width = 9 + Math.random() * 8;
     body.scale.set(width, width / aspect, 1);
-    return { body, materials: [material] as THREE.Material[], surface: null };
+    return { body, materials: [material] as THREE.Material[], surface: null, ember };
   }
 
   private makeMoon(source: FallingMoonSource) {
@@ -517,7 +538,7 @@ export class BlackHoleInfall {
       isTarget: () => false,
     });
     surface.show();
-    return { body, materials: [material] as THREE.Material[], surface };
+    return { body, materials: [material] as THREE.Material[], surface, ember: null };
   }
 
   // ── Per marcher ───────────────────────────────────────────────
@@ -566,7 +587,7 @@ export class BlackHoleInfall {
     if ((m.mode === "march" && r < this.shadowRadius * 1.02) || m.age > 240) return false;
     if (m.freeze >= 1) return false;
 
-    if (m.mode === "saved") return this.dressSaved(m, r, camera);
+    if (m.mode === "saved") return this.dressSaved(m, r, dt, camera);
 
     // Near the edge: stretched toward the hole, squeezed across, reddened, fading.
     const closeness = this.shadowRadius / r;
@@ -616,7 +637,51 @@ export class BlackHoleInfall {
         color.multiply(this.tint.setRGB(1, 1, 1).lerp(WARM, warm * 0.6)).multiplyScalar(1 + lit);
       }
     });
+    if (m.ember) this.burnEdges(m, r, dt, camera, stretch, squeeze);
     return true;
+  }
+
+  /**
+   * A falling screenshot's edges: they catch as it nears the disk (a glowing
+   * rim, hotter when a hot spot flares) and, once it's circling, burn in
+   * from the edges lap by lap, the last of it as it freezes at the ring.
+   */
+  private burnEdges(
+    m: Marcher,
+    r: number,
+    dt: number,
+    camera: THREE.PerspectiveCamera | null,
+    stretch: number,
+    squeeze: number,
+  ) {
+    const ember = m.ember!;
+    ember.uTime.value += dt;
+    const heat = THREE.MathUtils.smoothstep(
+      r,
+      this.shadowRadius * EMBER_HEAT_TO,
+      this.shadowRadius * EMBER_HEAT_FROM,
+    );
+    const hot = 1 - heat;
+    const laps = Math.min(1, m.swept / (LAPS * Math.PI * 2));
+    const circling = THREE.MathUtils.smoothstep(m.swept, 0, Math.PI);
+    // Just catching before the orbit (a little eaten), then lap by lap.
+    const burn = m.capture
+      ? 0.03 * hot + circling * EMBER_BURN_BY_RING * laps ** 1.2 + EMBER_BURN_FROZEN * m.freeze
+      : 0.03 * hot + EMBER_BURN_BY_RING * THREE.MathUtils.smoothstep(m.progress, 0.6, 1);
+    ember.uBurn.value = burn;
+    ember.uGlow.value = hot * (0.75 + 0.5 * this.flaring());
+    this.setRimWidth(m, camera, stretch, squeeze);
+  }
+
+  /** The rim at least EMBER_RIM_PX across on screen (page-height units), so a far page still shows it. */
+  private setRimWidth(m: Marcher, camera: THREE.PerspectiveCamera | null, stretch: number, squeeze: number) {
+    if (!camera || !m.ember) return;
+    const distance = Math.max(1, m.holder.position.distanceTo(camera.position));
+    // The page's smaller side on screen (it's stretched one way, squeezed the other).
+    const side = m.body.scale.y * m.size * Math.min(stretch, squeeze);
+    const viewHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const px = (side / viewHeight) * (typeof window !== "undefined" ? window.innerHeight : 900);
+    m.ember.uBand.value = THREE.MathUtils.clamp(EMBER_RIM_PX / Math.max(1, px), 0.025, 0.2);
   }
 
   /** A point on the orbit (radius, angle in the disk's frame, height above it). */
@@ -664,7 +729,7 @@ export class BlackHoleInfall {
    * like paper in a slipstream, less as it passes close (to be read), and
    * fades right at the camera.
    */
-  private dressSaved(m: Marcher, r: number, camera: THREE.PerspectiveCamera | null): boolean {
+  private dressSaved(m: Marcher, r: number, dt: number, camera: THREE.PerspectiveCamera | null): boolean {
     const heal = THREE.MathUtils.smoothstep(m.savedFor, 0, HEAL_S);
     const toCamera = camera ? m.holder.position.distanceTo(camera.position) : Infinity;
     if (camera) m.size = Math.max(1, (SEEN_WIDTH_PER_DISTANCE * toCamera) / m.body.scale.x);
@@ -704,6 +769,13 @@ export class BlackHoleInfall {
       color.copy(m.baseColors[i]).lerp(RED, redden * 0.85).multiplyScalar(bright);
       color.multiply(this.tint.setRGB(1, 1, 1).lerp(WARM, warm * 0.6)).multiplyScalar(1 + warm * 0.45);
     });
+    // Its embers go out as it's pulled clear, and the burned edges heal back.
+    if (m.ember) {
+      m.ember.uTime.value += dt;
+      m.ember.uBurn.value = m.burnAtCatch * (1 - heal);
+      m.ember.uGlow.value = 1 - THREE.MathUtils.smoothstep(m.savedFor, 0, HEAL_S * 0.5);
+      this.setRimWidth(m, camera, stretch, squeeze);
+    }
     return true;
   }
 
@@ -895,6 +967,7 @@ export class BlackHoleInfall {
       m.slot = r.caught;
       m.delay = (r.caught + 1) * TRAIN_GAP_S;
       m.savedFor = 0;
+      m.burnAtCatch = m.ember?.uBurn.value ?? 0;
       m.spread
         .set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
         .multiplyScalar(this.shadowRadius * 0.08);
